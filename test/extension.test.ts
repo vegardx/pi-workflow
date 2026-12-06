@@ -23,6 +23,7 @@ import { Value } from "typebox/value";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowRunId, WorkflowTaskId } from "../src/contracts.js";
 import { resolveWorkflowNeeds } from "../src/definition.js";
+import { registerDynamicSourceAdmissionProvider } from "../src/dynamic/admission-provider.js";
 import workflowExtension from "../src/extension.js";
 import { registerModelRoutingProvider } from "../src/model-routing-provider.js";
 import { workflowStateRoot } from "../src/persistence/state-root.js";
@@ -697,6 +698,9 @@ export default defineWorkflow({
 	},
 });
 `;
+			// Decline inline confirm on propose so the proposal remains undecided for
+			// the explicit `/workflow approve` command assertions below.
+			confirm.mockResolvedValueOnce(false);
 			const proposed = await propose.execute(
 				"call-1",
 				{ source },
@@ -706,6 +710,8 @@ export default defineWorkflow({
 			);
 			const { ref } = proposed.details as { ref: string };
 			expect(ref).toMatch(/^dynamic:[a-f0-9]{64}$/);
+			expect(confirm).toHaveBeenCalledTimes(1);
+			confirm.mockClear();
 
 			// Cancelled: rendered, asked, nothing recorded.
 			confirm.mockResolvedValueOnce(false);
@@ -1848,4 +1854,142 @@ describe("parked runs prompt the session user end to end", () => {
 			await handlers.get("session_shutdown")?.({ reason: "quit" }, context);
 		}
 	}, 30_000);
+
+	it("approves a dynamic proposal inline when confirmed on workflow_propose", async () => {
+		const { tools, handlers } = capture();
+		const propose = tools.find((tool) => tool.name === "workflow_propose");
+		const validate = tools.find((tool) => tool.name === "workflow_validate");
+		if (!propose || !validate) throw new Error("workflow tools missing");
+		const confirm = vi.fn(async () => true);
+		const cwd = await emptyProject();
+		const context = {
+			cwd,
+			mode: "tui",
+			hasUI: true,
+			isProjectTrusted: () => true,
+			ui: { notify: vi.fn(), confirm, setWidget: vi.fn() },
+			sessionManager: { getSessionId: () => "session-inline" },
+		};
+		try {
+			const source = `import { defineWorkflow } from "@vegardx/pi-workflow";
+
+export default defineWorkflow({
+	meta: { name: "inline-ok", description: "Inline approval fixture", version: 1, budget: { cost: 5, childRuntimeMs: 600000 }, timeoutMs: 600000, concurrency: 1, needs: { workspace: "read-only" } },
+	inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+	run() { return { ok: true }; },
+});
+`;
+			const result = await propose.execute(
+				"call-1",
+				{ source },
+				new AbortController().signal,
+				undefined,
+				context as never,
+			);
+			const view = result.details as {
+				ref: string;
+				runnable: boolean;
+				decision?: { approver: { kind: string; via: string } };
+			};
+			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(view.runnable).toBe(true);
+			expect(view.decision?.approver).toMatchObject({
+				kind: "human",
+				via: "inline-confirm",
+			});
+			const checked = await validate.execute(
+				"call-2",
+				{ ref: view.ref, input: {} },
+				new AbortController().signal,
+				undefined,
+				context as never,
+			);
+			expect((checked.details as { valid: boolean }).valid).toBe(true);
+		} finally {
+			await handlers.get("session_shutdown")?.({ reason: "quit" }, context);
+		}
+	});
+
+	it("auto-admits via host admission provider and fails safe to inline confirm on ask-human or error", async () => {
+		const { api, tools, handlers } = capture({ subagents: true });
+		const events = api.events;
+		const propose = tools.find((tool) => tool.name === "workflow_propose");
+		if (!propose) throw new Error("workflow_propose missing");
+		const confirm = vi.fn(async () => true);
+		const cwd = await emptyProject();
+		const context = {
+			cwd,
+			mode: "tui",
+			hasUI: true,
+			isProjectTrusted: () => true,
+			ui: { notify: vi.fn(), confirm, setWidget: vi.fn() },
+			sessionManager: { getSessionId: () => "session-policy" },
+		};
+		const makeSource = (
+			name: string,
+		) => `import { defineWorkflow } from "@vegardx/pi-workflow";
+
+export default defineWorkflow({
+	meta: { name: "${name}", description: "Policy fixture", version: 1, budget: { cost: 5, childRuntimeMs: 600000 }, timeoutMs: 600000, concurrency: 1, needs: { workspace: "read-only" } },
+	inputSchema: { type: "object", properties: {}, additionalProperties: false },
+	outputSchema: { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"], additionalProperties: false },
+	run() { return { ok: true }; },
+});
+`;
+		let release: (() => void) | undefined;
+		try {
+			// 1. Policy approves -> skips confirm dialog and records policy approver.
+			release = registerDynamicSourceAdmissionProvider(events, {
+				id: "test-policy",
+				admit: async () => ({
+					decision: "approve",
+					via: "test-policy/classifier",
+					reason: "low risk",
+				}),
+			});
+			const approved = await propose.execute(
+				"call-1",
+				{ source: makeSource("policy-approve") },
+				new AbortController().signal,
+				undefined,
+				context as never,
+			);
+			expect(confirm).not.toHaveBeenCalled();
+			expect(approved.details).toMatchObject({
+				runnable: true,
+				decision: {
+					decision: "approved",
+					approver: { kind: "policy", via: "test-policy/classifier" },
+				},
+			});
+			release();
+
+			// 2. Policy throws -> fails safe to inline confirm dialog.
+			release = registerDynamicSourceAdmissionProvider(events, {
+				id: "broken-policy",
+				admit: async () => {
+					throw new Error("classifier down");
+				},
+			});
+			const fallback = await propose.execute(
+				"call-2",
+				{ source: makeSource("policy-fallback") },
+				new AbortController().signal,
+				undefined,
+				context as never,
+			);
+			expect(confirm).toHaveBeenCalledTimes(1);
+			expect(fallback.details).toMatchObject({
+				runnable: true,
+				decision: {
+					decision: "approved",
+					approver: { kind: "human", via: "inline-confirm" },
+				},
+			});
+		} finally {
+			release?.();
+			await handlers.get("session_shutdown")?.({ reason: "quit" }, context);
+		}
+	});
 });

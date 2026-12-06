@@ -109,7 +109,7 @@ describe("workflow decision record schema", () => {
 		expect(WorkflowDecisionRecordSchema.properties.contractRevision.const).toBe(
 			WORKFLOW_CONTRACT_REVISION,
 		);
-		expect(WORKFLOW_CONTRACT_REVISION).toBe(27);
+		expect(WORKFLOW_CONTRACT_REVISION).toBe(28);
 		expect(WorkflowDecisionRecordSchema.properties.schema.const).toBe(
 			"pi-workflow-decision",
 		);
@@ -677,6 +677,22 @@ describe("definition-level decision store", () => {
 		await expect(
 			definitionStore.read({ ...approvalBinding, sourceSha256: "nope" }),
 		).rejects.toThrow("invalid workflow decision binding");
+	});
+
+	it("accepts a policy operator source approval whose decidedBy matches approver", async () => {
+		const { store } = await rootStore();
+		const policyRecord = approvalWith(
+			{ decidedBy: "policy:pi-maestro/decision-model" },
+			{
+				approver: {
+					kind: "policy",
+					via: "pi-maestro/decision-model",
+					sessionId: "s1",
+				},
+			},
+		);
+		await expect(store.put(policyRecord)).resolves.toBeDefined();
+		expect(await store.read(approvalBinding)).toEqual(policyRecord);
 	});
 
 	it("requires a human operator decision whose value matches the binding", async () => {

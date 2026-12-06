@@ -1738,14 +1738,14 @@ export default probe;
 			modules: createDynamicModules([]),
 		});
 		expect(exported).toEqual({
-			revision: 27,
+			revision: 28,
 			handle: false,
 			typed: "string",
 			now: 42,
 			leaked: "undefined",
 		});
 		expect(
-			Value.Check(Type.Object({ revision: Type.Literal(27) }), exported),
+			Value.Check(Type.Object({ revision: Type.Literal(28) }), exported),
 		).toBe(true);
 		const missing = transformDynamicSource({
 			source:

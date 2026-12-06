@@ -239,7 +239,7 @@ describe("public API export lists", () => {
 		const actual = exportNames(root);
 		expect(diff(actual, pinned)).toEqual({ added: [], removed: [] });
 		expect(actual).toEqual(pinned);
-		expect(pinned).toHaveLength(210);
+		expect(pinned).toHaveLength(213);
 	});
 
 	it("pins the runtime entry to runtime-exports.json", async () => {
@@ -471,7 +471,7 @@ describe("package entry points", () => {
 		// 8.0.0: revision 27 refuses revision-26 persisted state, which the
 		// stability policy makes a major; the tier vocabulary, the routing
 		// provider option and the review record change shape with it.
-		expect(api.version).toBe("8.0.0");
+		expect(api.version).toBe("9.0.0");
 		expect(majorOf(api.version)).toBe(majorOf(packageJson.version));
 		expect(api.frozenSurfaces).toEqual([
 			"authoring",

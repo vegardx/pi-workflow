@@ -8,11 +8,19 @@ import {
 import { resolveDelegationCeiling } from "@vegardx/pi-subagent/ceiling-provider";
 import { resolveSessionModel } from "@vegardx/pi-subagent/session-model-provider";
 import type { WorkflowRunId, WorkflowTaskId } from "./contracts.js";
+import {
+	isDynamicSourceAdmissionDecision,
+	resolveDynamicSourceAdmission,
+} from "./dynamic/admission-provider.js";
 import type { DynamicSourceApprover } from "./dynamic/contracts.js";
 import { resolveModelRouting } from "./model-routing-provider.js";
 import { workflowStateRoot } from "./persistence/state-root.js";
 import type { WorkflowRoot } from "./registry.js";
-import { createWorkflowService, type WorkflowService } from "./service.js";
+import {
+	createWorkflowService,
+	type DynamicWorkflowProposalView,
+	type WorkflowService,
+} from "./service.js";
 import { registerWorkflowServiceProvider } from "./service-provider.js";
 import type {
 	WorkflowRunSummary,
@@ -382,12 +390,21 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 				);
 			},
 			async execute(_id, params, _signal, _onUpdate, ctx) {
-				const value = await declaration.execute(await getService(ctx), params);
+				const runtime = await getService(ctx);
+				let value: unknown = await declaration.execute(runtime, params);
+				if (declaration.name === "workflow_propose") {
+					value = await maybeAdmitProposal(
+						ctx,
+						runtime,
+						value as DynamicWorkflowProposalView,
+						(params as { source: string }).source,
+					);
+				}
 				return {
 					content: [
 						{
 							type: "text" as const,
-							text: workflowToolText(declaration, value),
+							text: workflowToolText(declaration, value as never),
 						},
 					],
 					details: value,
@@ -622,6 +639,75 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 		const report = await runtime.prune({ dryRun: false, ...bound });
 		operatorOutput(ctx, pruneReportText(report));
 		await widget?.refresh();
+	}
+
+	/**
+	 * Inline dynamic-source admission for `workflow_propose`:
+	 * 1. If the host registered a dynamic-source admission provider, ask it first.
+	 *    A provider that returns `approve` or `reject` records a `policy`
+	 *    decision; `ask-human`, absence, or any provider error falls through to
+	 *    step 2.
+	 * 2. When the session has an interactive UI and the proposal is still
+	 *    undecided, prompt inline with `ctx.ui.confirm` rendering the full
+	 *    proposal. Confirming records a `human` decision (`via: "inline-confirm"`);
+	 *    cancelling leaves the proposal undecided so `/workflow approve|reject`
+	 *    remains available.
+	 */
+	async function maybeAdmitProposal(
+		ctx: ExtensionContext,
+		runtime: WorkflowService,
+		proposal: DynamicWorkflowProposalView,
+		source: string,
+	): Promise<DynamicWorkflowProposalView> {
+		if (proposal.decision) return proposal;
+		const sessionId = sessionIdOf(ctx);
+		try {
+			const provider = resolveDynamicSourceAdmission(pi.events);
+			if (provider) {
+				const decision = await provider.admit({ proposal, source });
+				if (isDynamicSourceAdmissionDecision(decision)) {
+					if (decision.decision === "approve") {
+						return await runtime.decideSource(proposal.ref, {
+							decision: "approved",
+							approver: {
+								kind: "policy",
+								via: decision.via,
+								...(sessionId ? { sessionId } : {}),
+							},
+							...(decision.reason ? { reason: decision.reason } : {}),
+						});
+					}
+					if (decision.decision === "reject") {
+						return await runtime.decideSource(proposal.ref, {
+							decision: "rejected",
+							approver: {
+								kind: "policy",
+								via: decision.via,
+								...(sessionId ? { sessionId } : {}),
+							},
+							...(decision.reason ? { reason: decision.reason } : {}),
+						});
+					}
+				}
+			}
+		} catch {
+			// A misbehaving admission provider fails safe to human confirmation.
+		}
+		if (!ctx.hasUI) return proposal;
+		const inspection = await runtime.inspectProposal(proposal.ref);
+		const confirmed = await ctx.ui.confirm(
+			`Approve dynamic workflow ${shortId(inspection.sourceSha256)}?`,
+			renderDynamicProposal(inspection),
+		);
+		if (!confirmed) return proposal;
+		return await runtime.decideSource(proposal.ref, {
+			decision: "approved",
+			approver: {
+				kind: "human",
+				via: "inline-confirm",
+				...(sessionId ? { sessionId } : {}),
+			},
+		});
 	}
 
 	/**

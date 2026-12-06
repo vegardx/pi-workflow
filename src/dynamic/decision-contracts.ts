@@ -12,7 +12,7 @@ export const Sha256Schema = Type.String({ pattern: "^[a-f0-9]{64}$" });
 
 export const DynamicSourceApproverSchema = Type.Object(
 	{
-		kind: Type.Literal("human"),
+		kind: Type.Union([Type.Literal("human"), Type.Literal("policy")]),
 		via: Type.String({ minLength: 1, maxLength: 128 }),
 		sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 	},

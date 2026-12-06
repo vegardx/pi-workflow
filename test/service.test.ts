@@ -591,7 +591,7 @@ describe("workflow service", () => {
 		const input = { value: "resumed" };
 		await WorkflowRunRecordStore.open(journal).create({
 			schema: "pi-workflow-run",
-			contractRevision: 27,
+			contractRevision: 28,
 			runId,
 			depth: 0,
 			definitionName: "pending",

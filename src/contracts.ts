@@ -696,6 +696,7 @@ export const WorkflowRuntimeContractSchema = Type.Object(
 				serviceProviderStart: Type.Boolean(),
 				serviceProviderDecide: Type.Boolean(),
 				modelRoutingProvider: Type.Boolean(),
+				dynamicSourceAdmission: Type.Boolean(),
 			},
 			{ additionalProperties: false },
 		),
@@ -776,6 +777,10 @@ export const WORKFLOW_RUNTIME_CONTRACT: WorkflowRuntimeContract = Object.freeze(
 			// shipped extension reads per run and builtins need (`needs
 			// .modelRouting`).
 			modelRoutingProvider: true,
+			// Revision 28: host dynamic-source admission provider bus protocol,
+			// inline human confirmation on `workflow_propose`, and `policy`
+			// approver kind on `source-approval` decision records.
+			dynamicSourceAdmission: true,
 		}),
 	},
 );

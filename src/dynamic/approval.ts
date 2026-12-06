@@ -184,7 +184,7 @@ export function createSourceApprovalRecord(input: {
 		contractRevision: WORKFLOW_CONTRACT_REVISION,
 		binding: sourceApprovalBinding(proposal),
 		source: "operator",
-		decidedBy: `human:${input.approver.via}`,
+		decidedBy: `${input.approver.kind}:${input.approver.via}`,
 		...(input.reason === undefined ? {} : { reason: input.reason }),
 		decidedAt: value.approvedAt,
 		valueSchemaSha256: DYNAMIC_SOURCE_APPROVAL_SCHEMA_SHA256,
