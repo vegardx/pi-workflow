@@ -195,6 +195,14 @@ export {
 	type WorktreeTaskHandle,
 } from "./definition.js";
 export {
+	type DynamicSourceAdmissionDecision,
+	type DynamicSourceAdmissionPort,
+	DynamicSourceAdmissionProviderError,
+	type DynamicSourceAdmissionRequest,
+	registerDynamicSourceAdmissionProvider,
+	resolveDynamicSourceAdmission,
+} from "./dynamic/admission-provider.js";
+export {
 	DYNAMIC_BUILTIN_MODULES,
 	DYNAMIC_HOST_API_REVISION,
 	DYNAMIC_REF_PATTERN,

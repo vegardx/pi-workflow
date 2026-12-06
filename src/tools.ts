@@ -705,10 +705,10 @@ export const WORKFLOW_TOOL_DECLARATIONS: readonly WorkflowToolDeclaration[] =
 			name: "workflow_propose",
 			label: "Propose Dynamic Workflow",
 			description:
-				"Propose dynamic workflow TypeScript source for human approval. Returns the proposal as dynamic:<sha256>; a human must approve it with /workflow approve before workflow_run or workflow_validate accept that reference. The model cannot approve.",
+				"Propose dynamic workflow TypeScript source for admission. Returns the proposal as dynamic:<sha256> with runnable: true when admitted by host policy or inline human confirmation, or runnable: false when awaiting /workflow approve. The model cannot approve.",
 			promptGuidelines: [
 				"Author the source exactly like a static *.workflow.ts definition (workflow-authoring skill): default-export one defineWorkflow call; import only @vegardx/pi-workflow, typebox, and registered support modules.",
-				"Never state or assume a proposal is approved; approval is a human decision outside the tool surface.",
+				"Never state or assume a proposal is approved unless runnable is true; when runnable is false, surface dynamic:<sha256> for /workflow approve.",
 			],
 			parameters: Type.Object(
 				{

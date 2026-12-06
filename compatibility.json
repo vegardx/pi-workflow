@@ -2,17 +2,18 @@
 	"schema": "pi-workflow-compatibility",
 	"piWorkflow": {
 		"package": "@vegardx/pi-workflow",
-		"version": "8.0.0",
-		"contractRevision": 27,
+		"version": "9.0.0",
+		"contractRevision": 28,
 		"features": {
 			"checkpoints": true,
 			"dynamicWorkflows": true,
 			"serviceProviderStart": true,
 			"serviceProviderDecide": true,
-			"modelRoutingProvider": true
+			"modelRoutingProvider": true,
+			"dynamicSourceAdmission": true
 		},
 		"api": {
-			"version": "8.0.0",
+			"version": "9.0.0",
 			"frozenSurfaces": ["authoring", "service", "contract", "extension"],
 			"entryPoints": {
 				".": "frozen",

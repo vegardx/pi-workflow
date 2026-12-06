@@ -148,9 +148,9 @@ describe("workflow contracts", () => {
 		});
 	});
 
-	it("publishes revision 27 and rejects revision 26", () => {
-		expect(WORKFLOW_CONTRACT_REVISION).toBe(27);
-		expect(WORKFLOW_RUNTIME_CONTRACT.contractRevision).toBe(27);
+	it("publishes revision 28 and rejects revision 27", () => {
+		expect(WORKFLOW_CONTRACT_REVISION).toBe(28);
+		expect(WORKFLOW_RUNTIME_CONTRACT.contractRevision).toBe(28);
 		expect(WORKFLOW_RUNTIME_CONTRACT.features.supportTaskExecution).toBe(true);
 		expect(WORKFLOW_RUNTIME_CONTRACT.features.nestedWorkflows).toBe(true);
 		expect(WORKFLOW_RUNTIME_CONTRACT.features.nestedArtifactInputs).toBe(true);
@@ -169,9 +169,13 @@ describe("workflow contracts", () => {
 		expect(WORKFLOW_RUNTIME_CONTRACT.features.dynamicWorkflows).toBe(true);
 		// Revision 27: the model-routing provider bus protocol.
 		expect(WORKFLOW_RUNTIME_CONTRACT.features.modelRoutingProvider).toBe(true);
+		// Revision 28: dynamic source admission provider + policy approvers.
+		expect(WORKFLOW_RUNTIME_CONTRACT.features.dynamicSourceAdmission).toBe(
+			true,
+		);
 		const event = {
 			schema: "pi-workflow-event",
-			contractRevision: 27,
+			contractRevision: 28,
 			sequence: 1,
 			eventId: "event-1",
 			timestamp: "2026-09-01T00:00:00.000Z",
@@ -191,7 +195,7 @@ describe("workflow contracts", () => {
 		).toBe(false);
 		const snapshot = {
 			schema: "pi-workflow-snapshot",
-			contractRevision: 27,
+			contractRevision: 28,
 			runId: "workflow_abc123",
 			ownerId: "test",
 			leaseId: "lease-test",

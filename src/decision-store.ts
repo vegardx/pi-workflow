@@ -143,12 +143,19 @@ function hasConsistentProvenance(record: WorkflowDecisionRecord): boolean {
  */
 function isWellFormedSourceApproval(record: WorkflowDecisionRecord): boolean {
 	if (record.binding.kind !== "source-approval") return true;
+	if (
+		record.source !== "operator" ||
+		record.decidedBy === undefined ||
+		record.valueSchemaSha256 !== DYNAMIC_SOURCE_APPROVAL_SCHEMA_SHA256 ||
+		!Value.Check(DynamicSourceApprovalSchema, record.value)
+	) {
+		return false;
+	}
+	const expectedDecidedBy = `${record.value.approver.kind}:${record.value.approver.via}`;
 	return (
-		record.source === "operator" &&
-		record.decidedBy !== undefined &&
-		record.decidedBy.startsWith("human:") &&
-		record.valueSchemaSha256 === DYNAMIC_SOURCE_APPROVAL_SCHEMA_SHA256 &&
-		Value.Check(DynamicSourceApprovalSchema, record.value) &&
+		(record.decidedBy.startsWith("human:") ||
+			record.decidedBy.startsWith("policy:")) &&
+		record.decidedBy === expectedDecidedBy &&
 		record.value.sourceSha256 === record.binding.sourceSha256 &&
 		record.value.definitionIdentitySha256 ===
 			record.binding.definitionIdentitySha256

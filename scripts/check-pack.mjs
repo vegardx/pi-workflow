@@ -289,7 +289,7 @@ const admissionProvider = await import("@vegardx/pi-subagent/model-admission-pro
 const { readFile } = await import("node:fs/promises");
 // D4: the manifest is an exported entry, read through the exports map.
 const manifest = (await import("@vegardx/pi-workflow/package.json", { with: { type: "json" } })).default;
-if (manifest?.name !== "@vegardx/pi-workflow" || manifest.version !== "8.0.0") throw new Error("packed ./package.json export did not return the 8.0.0 manifest");
+if (manifest?.name !== "@vegardx/pi-workflow" || manifest.version !== "9.0.0") throw new Error("packed ./package.json export did not return the 9.0.0 manifest");
 // Spec 2.4 items 2-4: both entry points export exactly the pinned lists, the
 // lists are disjoint, and deep dist/ paths are not reachable.
 const pinned = {
@@ -370,11 +370,14 @@ if (
 	!workflow.NestedWorkflowTaskSpecSchema ||
 	!workflow.NestedWorkflowTerminalEvidenceSchema ||
 	!workflow.NestedWorkflowInputArtifactsSchema ||
-	workflow.WORKFLOW_CONTRACT_REVISION !== 27 ||
+	workflow.WORKFLOW_CONTRACT_REVISION !== 28 ||
 	workflow.WORKFLOW_RUNTIME_CONTRACT.features.worktrees !== true ||
 	workflow.WORKFLOW_RUNTIME_CONTRACT.features.modelRoutingProvider !== true ||
+	workflow.WORKFLOW_RUNTIME_CONTRACT.features.dynamicSourceAdmission !== true ||
 	typeof workflow.registerModelRoutingProvider !== "function" ||
 	typeof workflow.resolveModelRouting !== "function" ||
+	typeof workflow.registerDynamicSourceAdmissionProvider !== "function" ||
+	typeof workflow.resolveDynamicSourceAdmission !== "function" ||
 	workflow.WORKFLOW_RUNTIME_CONTRACT.features.checkpoints !== true ||
 	workflow.WORKFLOW_RUNTIME_CONTRACT.features.dynamicWorkflows !== true ||
 	typeof runtime.createDynamicWorkflowDefinition !== "function" ||
@@ -484,8 +487,8 @@ if (
 if (
 	workflow.WORKFLOW_RUNTIME_CONTRACT.requiredSubagent.contractRevision !== subagent.SUBAGENT_RUNTIME_CONTRACT.contractRevision ||
 	compatibility.piWorkflow.version !== manifest.version ||
-	compatibility.piWorkflow.version !== "8.0.0" ||
-	compatibility.piWorkflow.api?.version !== "8.0.0" ||
+	compatibility.piWorkflow.version !== "9.0.0" ||
+	compatibility.piWorkflow.api?.version !== "9.0.0" ||
 	JSON.stringify(compatibility.piWorkflow.api.frozenSurfaces) !== JSON.stringify(["authoring", "service", "contract", "extension"]) ||
 	JSON.stringify(compatibility.piWorkflow.api.entryPoints) !== JSON.stringify({ ".": "frozen", "./extension": "frozen", "./runtime": "unfrozen", "./components": "unfrozen", "./service-provider": "unfrozen" }) ||
 	compatibility.piWorkflow.api.exportList !== ${JSON.stringify(rootExportList)} ||
@@ -494,6 +497,7 @@ if (
 	compatibility.piWorkflow.features?.checkpoints !== workflow.WORKFLOW_RUNTIME_CONTRACT.features.checkpoints ||
 	compatibility.piWorkflow.features?.dynamicWorkflows !== workflow.WORKFLOW_RUNTIME_CONTRACT.features.dynamicWorkflows ||
 	compatibility.piWorkflow.features?.modelRoutingProvider !== workflow.WORKFLOW_RUNTIME_CONTRACT.features.modelRoutingProvider ||
+	compatibility.piWorkflow.features?.dynamicSourceAdmission !== workflow.WORKFLOW_RUNTIME_CONTRACT.features.dynamicSourceAdmission ||
 	compatibility.transformer?.package !== "amaro" ||
 	compatibility.transformer?.version !== manifest.dependencies?.amaro ||
 	compatibility.piSubagent.contractRevision !== subagent.SUBAGENT_RUNTIME_CONTRACT.contractRevision ||

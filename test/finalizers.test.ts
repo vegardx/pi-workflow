@@ -727,7 +727,7 @@ describe("finalizers", () => {
 				role: "finalizer",
 				disposition: "required",
 			});
-			expect(events.every((event) => event.contractRevision === 27)).toBe(true);
+			expect(events.every((event) => event.contractRevision === 28)).toBe(true);
 
 			const finalBarrier = indexOfEvent(
 				events,

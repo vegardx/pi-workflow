@@ -65,10 +65,12 @@ import { installedDynamicTransformerVersion } from "../src/dynamic/transformer-i
  * revision 26 from
  * `b8c0a6f95a4111f6b5bb90768a8b2a42986ea8a3eea0be26b05c956cb7071135`, and
  * revision 27 from
- * `284816b34806cda4c2d64c2dde8c2c28a8ed77374a3f317f4ba5e0f718725604`.
+ * `284816b34806cda4c2d64c2dde8c2c28a8ed77374a3f317f4ba5e0f718725604`, and
+ * revision 28 from
+ * `f1d97712926f713ca0add9dac5f690b34764e1223f3c3c31cd6373421b3c3e87`.
  */
 const HOST_API_SHA256 =
-	"f1d97712926f713ca0add9dac5f690b34764e1223f3c3c31cd6373421b3c3e87";
+	"1afe5945d5f298d014a0fade53f6678fa5f5c8cb59a5debe35f26683c6ab2966";
 
 /** `deriveDynamicImportPolicySha256([])`: builtin modules only. */
 const IMPORT_POLICY_EMPTY_SHA256 =
