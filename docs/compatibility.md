@@ -33,7 +33,7 @@ disagree.
 | Session model a run inherits | `WorkflowRunRecord.sessionModel`, optional; resolved once at run start from `WorkflowServiceOptions.sessionModel` for a definition whose `meta.needs.sessionModel` is true, and substituted for every `model: "inherit"` before hashing. A host with no session model is refused at start: `<name> inherits the session model, and this host has none.` | `src/session-model.ts`, `src/run-record.ts`, `src/materializer.ts` |
 | Required `@vegardx/pi-subagent` | `0.21.0` (exact; raised from `0.20.0` because 0.21.0 adds the `host` entry to an agent definition's `allowedModels` and the model-admission provider (`@vegardx/pi-subagent/model-admission-provider`) that the routed builtin templates depend on, lets such a definition omit its default `model`, and moves to contract revision 13) | `package.json` `peerDependencies` |
 | Required pi-subagent contract revision | 13 | `WORKFLOW_RUNTIME_CONTRACT.requiredSubagent.contractRevision` |
-| pi-subagent commit built in CI | `1146e302c5f600283a36a52ca2e6023460c5d665` | `.github/workflows/ci.yml` |
+| pi-subagent commit built in CI | `d8a0b519d356a2935aa1a8d18a44c97a9f483196` | `.github/workflows/ci.yml` |
 | Pi (`@earendil-works/pi-coding-agent`, `@earendil-works/pi-tui`) | `>=1.4.0 <2` (Pi 1.2.0 removed `@earendil-works/pi-server`, which nothing here imported) | `package.json` `peerDependencies` |
 | Node.js engines | `>=23.6.0` | `package.json` `engines` |
 | Node.js in CI | 24.16.0 | `.github/workflows/ci.yml` |

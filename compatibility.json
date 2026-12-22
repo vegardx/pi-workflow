@@ -61,7 +61,7 @@
 			"capacityWait": true,
 			"hostModelAdmission": true
 		},
-		"ciCommit": "1146e302c5f600283a36a52ca2e6023460c5d665"
+		"ciCommit": "d8a0b519d356a2935aa1a8d18a44c97a9f483196"
 	},
 	"pi": {
 		"packages": ["@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"],

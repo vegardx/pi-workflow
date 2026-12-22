@@ -10,7 +10,7 @@ earlier host runs (revisions 1 through 7) and are not repeated here.
 
 Fill in at qualification time. The pi-subagent commit must be the one that
 actually ran; the earlier reports record `55e84bd731e2017510ee85b2df898e7f2d3679f2`,
-while CI pins `1146e302c5f600283a36a52ca2e6023460c5d665` (pi-subagent 0.21.0,
+while CI pins `d8a0b519d356a2935aa1a8d18a44c97a9f483196` (pi-subagent 0.21.0,
 contract revision 13, on Pi 1.4.0). No item below has been run on Pi 1.4.0.
 
 | Component | Value |

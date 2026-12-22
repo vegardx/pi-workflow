@@ -31,6 +31,8 @@ const SERVICE_METHOD_NAMES = [
 	"inspectRun",
 	"runLogs",
 	"subscribe",
+	"getLiveState",
+	"subscribeLive",
 	"prune",
 	"shutdown",
 ] as const satisfies readonly (keyof SubagentService)[];
