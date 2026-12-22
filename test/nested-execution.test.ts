@@ -2014,7 +2014,7 @@ describe("nested workflow execution", () => {
 		run.gate.resolve();
 	});
 
-	it("stops the root before the child on shutdown and cancels both", async () => {
+	it("leaves the root and the child open on shutdown", async () => {
 		const fx = await fixture("shutdown-cascade", [
 			"blocking-child",
 			"blocking-parent",
@@ -2030,17 +2030,10 @@ describe("nested workflow execution", () => {
 		await bounded(service.shutdown(), "shutdown");
 		const parentState = await stateOf(fx.storeRoot, receipt.runId);
 		const childState = await stateOf(fx.storeRoot, childRunId);
-		expect(parentState.status).toBe("cancelled");
-		expect(childState.status).toBe("cancelled");
-		expect(
-			runReasons(await journalEvents(fx.storeRoot, receipt.runId)),
-		).toContain("Pi workflow session is shutting down.");
-		const task = nestedTaskOf(parentState);
-		expect(task.status).toBe("cancelled");
-		expect(terminalOf(parentState, task)).toMatchObject({
-			outcome: "cancelled",
-			evidence: { kind: "nested-workflow", childRunId, status: "cancelled" },
-		});
+		// Open, wherever each drive happened to be; no outcome is recorded.
+		expect(["running", "waiting"]).toContain(parentState.status);
+		expect(["created", "running", "waiting"]).toContain(childState.status);
+		expect(nestedTaskOf(parentState).status).toBe("running");
 	});
 
 	it("reports the child's lineage from its own run id", async () => {

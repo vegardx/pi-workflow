@@ -48,6 +48,16 @@ export interface ParkedObserverContext extends CheckpointFormContext {
 	readonly hasUI: boolean;
 }
 
+/** Runs `open` as the observer's own dialog; the signal aborts it on stop. */
+export type OpenDialog = <T>(
+	open: (signal: AbortSignal) => Promise<T>,
+) => Promise<T>;
+
+export type SessionOffer = (
+	ctx: ParkedObserverContext,
+	dialog: OpenDialog,
+) => Promise<boolean>;
+
 export interface ParkedRunObserverOptions {
 	readonly service: Pick<
 		WorkflowService,
@@ -58,6 +68,11 @@ export interface ParkedRunObserverOptions {
 	 * superseded; a throw or `undefined` stops the observer.
 	 */
 	readonly getContext: () => ParkedObserverContext | undefined;
+	/**
+	 * Asked before any checkpoint, under the same one-dialog rules; opens at
+	 * most one dialog per call and answers whether it did.
+	 */
+	readonly offer?: SessionOffer;
 	/** The guided form; injectable for tests. */
 	readonly collect?: typeof collectCheckpointDecision;
 	/** Called after a decision is recorded (the widget refreshes on it). */
@@ -175,6 +190,19 @@ export function createParkedRunObserver(
 		  }
 		| undefined;
 
+	let offering: AbortController | undefined;
+	const dialog: OpenDialog = async (open) => {
+		const controller = new AbortController();
+		offering = controller;
+		dialogOpen = true;
+		try {
+			return await open(controller.signal);
+		} finally {
+			dialogOpen = false;
+			offering = undefined;
+		}
+	};
+
 	/** The live context, or `undefined`; a replaced session stops the observer. */
 	function liveContext(): ParkedObserverContext | undefined {
 		if (disposed) return undefined;
@@ -264,7 +292,7 @@ export function createParkedRunObserver(
 			if (foreign > 0) return;
 			let prompted = false;
 			try {
-				prompted = await askOne(ctx);
+				prompted = (await options.offer?.(ctx, dialog)) || (await askOne(ctx));
 			} catch {
 				// A service failure leaves the run parked; the next observation,
 				// the widget line, and `/workflow decide` all still work.
@@ -323,6 +351,7 @@ export function createParkedRunObserver(
 		}
 		active?.controller.abort();
 		active = undefined;
+		offering?.abort();
 	}
 
 	return {

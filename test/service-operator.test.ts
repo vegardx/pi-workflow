@@ -866,7 +866,30 @@ describe("operator resume", () => {
 		}
 	});
 
-	it("requires taskId when several tasks are resumable; the rest recover through retry", async () => {
+	it("resumes every interrupted task when none is named", async () => {
+		const fixture = await operatorFixture();
+		const { service, delegated, runId, first } = await settledRun(
+			fixture,
+			"pair",
+			() => [INTERRUPTED, COMPLETED],
+		);
+		try {
+			expect(first.status).toBe("interrupted");
+			await bounded(service.resume(runId, REASON), "resume");
+			await expect(bounded(service.wait(runId), "wait")).resolves.toMatchObject(
+				{
+					status: "completed",
+					output: { answer: "from child" },
+				},
+			);
+			expect(delegated.ownerClient.launch).toHaveBeenCalledTimes(2);
+			expect(delegated.ownerClient.resume).toHaveBeenCalledTimes(2);
+		} finally {
+			await shutdownQuietly(service);
+		}
+	});
+
+	it("resumes one named task of several; the rest recover through retry", async () => {
 		const fixture = await operatorFixture();
 		const run = await settledRun(fixture, "pair", (launch) =>
 			launch === 1
@@ -882,11 +905,6 @@ describe("operator resume", () => {
 			const b = taskIdOf(state, "b");
 			expect(state.tasks[a]?.status).toBe("interrupted");
 			expect(state.tasks[b]?.status).toBe("interrupted");
-			await expectServiceError(
-				service.resume(runId, REASON),
-				"validation",
-				"Workflow run has multiple resumable tasks; specify taskId.",
-			);
 			const resumed = await bounded(
 				service.resume(runId, REASON, { taskId: a }),
 				"resume a",

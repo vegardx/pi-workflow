@@ -279,9 +279,13 @@ wait, stop, and terminal projection cannot race lease release. A replacement
 session can reacquire the lease and reconstruct nonterminal work from the run
 record and journal. Status and output are always journal/artifact projections,
 and every view reports `depth` and, for a child, `parent`; in-memory promises
-are only wait notifications. Session shutdown stops owned runs in ascending
-depth order, so children are cancelled through their parents before their own
-leases are released.
+are only wait notifications. Session shutdown records nothing: it releases
+each lease, which fences the journal, and lets go of the drive, so a run that
+was in progress is left exactly as a crash leaves it. pi-subagent interrupts
+the children in its own shutdown. The next TUI session offers each unfinished
+root run to the user (resume, not now, or stop for good) and drives none
+before the answer; resuming replays the run and then continues every agent the
+ended session interrupted.
 
 ## Dynamic workflows
 

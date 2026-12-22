@@ -143,6 +143,12 @@ export interface WorkflowSequentialScheduler {
 		decision: WorkflowCheckpointDecisionInput,
 	): Promise<WorkflowCheckpointExecutionResult>;
 	stop(reason: string): Promise<WorkflowSchedulerOutcome>;
+	/**
+	 * Aborts in-process work without recording anything: the run stays as the
+	 * journal has it, for a later session to continue. The caller has already
+	 * released the run lease, so nothing this unwinds can still write.
+	 */
+	abandon(): void;
 }
 
 export interface WorkflowSequentialSchedulerOptions {
@@ -1834,5 +1840,10 @@ export function createWorkflowSequentialScheduler(
 		reconcile,
 		decide,
 		stop,
+		abandon() {
+			if (!stopController.signal.aborted) {
+				stopController.abort(new Error("Workflow session ended."));
+			}
+		},
 	});
 }

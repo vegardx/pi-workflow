@@ -2090,16 +2090,15 @@ parent run."), a run awaiting recovery ("Workflow run already awaits recovery
 of invalidated work.", or "Workflow run already awaits recovery of an operator
 resume." when the pending recovery is an open operator intent rather than
 invalidated work), and a passed deadline ("Workflow run deadline has
-passed."). Without `taskId` the run's single resumable task is selected
-("Workflow run has no resumable task.", "Workflow run has multiple resumable
-tasks; specify taskId."); with `taskId` the task must pass `resumeRefusal`:
+passed."). Without `taskId` every resumable task is selected ("Workflow run has no
+resumable task."); with `taskId` the task must pass `resumeRefusal`:
 an on-path agent task ("Unknown workflow task.", "Workflow resume requires an
 agent task.") whose current execution is terminal `interrupted` with a
 `resume`-classified failure ("Workflow resume requires an interrupted task
 with a resumable failure."), headroom under the attempt bound ("Workflow task
 attempt bound exceeded."), and no dependent that already observed it ("Use
 workflow_invalidate; dependents already observed this task."). It then
-appends one `task-execution-attempt-intended` event (`kind: "resume"`,
+appends one `task-execution-attempt-intended` event per task (`kind: "resume"`,
 `origin: "operator"`, the operator's `reason`, the next ordinal, and the
 current attempt as `previousAttemptId`), appends `interrupted → running`
 (reason "Operator resume re-attempts the interrupted task."), restarts the
@@ -3294,7 +3293,7 @@ watchdog re-drives the run at the earliest pending `expiresAt` or at
 and the deadline stop are applied without a caller; `stop` cancels the open
 checkpoints (`waiting -> cancelled` at stage `stop` with the operator's
 reason) and lands `cancelled`; `reconcile` re-parks; `shutdown` releases the
-lease without stopping a parked run, and a later session resumes it through
+lease without stopping the run, and a later session resumes it through
 `wait`, `decide`, or `stop`. `invalidate` is refused while the run is
 `waiting` ("Workflow run status does not admit invalidation."), and the
 reducer refuses `task-invalidated` while a checkpoint execution is open

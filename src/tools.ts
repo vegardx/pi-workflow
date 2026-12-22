@@ -686,7 +686,7 @@ export const WORKFLOW_TOOL_DECLARATIONS: readonly WorkflowToolDeclaration[] =
 			description:
 				"Resume an interrupted agent task on its existing subagent run and attempt, preserving the child session; use workflow_retry to start over.",
 			promptGuidelines: [
-				"Use workflow_resume only on a durably interrupted root run; inspect first with workflow_inspect and pass taskId when more than one task is resumable.",
+				"Use workflow_resume only on a durably interrupted root run; inspect first with workflow_inspect. It continues every resumable task unless taskId names one.",
 			],
 			parameters: Type.Object(
 				{ runId: RunId, reason: Reason, taskId: Type.Optional(TaskId) },

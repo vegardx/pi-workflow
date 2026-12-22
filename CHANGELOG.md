@@ -20,6 +20,10 @@ surfaces described in
 - Dynamic workflows need `sandbox-exec` (macOS) or `bwrap` (Linux) and are
   refused without it. The host API digest rotates, so earlier approvals no
   longer apply. `DYNAMIC_VM_SYNC_WAIT_MS` is gone.
+- Quitting Pi pauses running workflows instead of cancelling them. The next
+  session in the project offers to resume each one, as it does after a crash.
+- `resume` without `taskId` continues every interrupted task instead of
+  refusing when there are several.
 
 ### Fixed
 
