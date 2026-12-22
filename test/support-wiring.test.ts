@@ -176,6 +176,8 @@ function idleSubagentService(): SubagentService {
 		inspectRun: refuse(),
 		runLogs: refuse(),
 		subscribe: vi.fn(() => () => {}),
+		getLiveState: vi.fn(),
+		subscribeLive: vi.fn(() => () => {}),
 		prune: refuse(),
 		shutdown: vi.fn(async () => {}),
 	} as unknown as SubagentService;

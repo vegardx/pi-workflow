@@ -2269,6 +2269,8 @@ describe("worktree agent tasks end to end", () => {
 				inspectRun: vi.fn(),
 				runLogs: vi.fn(),
 				subscribe: vi.fn(() => () => {}),
+				getLiveState: vi.fn(),
+				subscribeLive: vi.fn(() => () => {}),
 				prune: vi.fn(),
 				shutdown: vi.fn(),
 			}) as unknown as SubagentService;
