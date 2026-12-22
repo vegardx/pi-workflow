@@ -91,7 +91,9 @@ describe("dynamic source that escaped the VM", () => {
 			() =>
 				`(() => { const run = load("child_process").spawnSync("/bin/echo", ["hi"]); if (run.error) throw run.error; return run.stdout; })()`,
 		],
-		["signal the host", () => "process.kill(process.ppid, 0)"],
+		// Named by its own id: under bubblewrap the parent the source sees is the
+		// sandbox's init process, not the host.
+		["signal the host", () => `process.kill(${process.pid}, 0)`],
 		[
 			"connect to the host's network",
 			() =>
