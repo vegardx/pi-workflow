@@ -1125,10 +1125,15 @@ describe("retry and resume attempts", () => {
 		}
 	});
 
-	it.each(["quit", "crash"])(
-		"continues in a later session after a %s during a run",
-		async (ending) => {
-			const fixture = await attemptWorkflowFixture();
+	it.each([
+		["quit", undefined],
+		["crash", undefined],
+		["quit", { attempts: 1 }],
+		["crash", { attempts: 1 }],
+	] as const)(
+		"continues in a later session after a %s during a run, with resume policy %j",
+		async (ending, resume) => {
+			const fixture = await attemptWorkflowFixture(resume ? { resume } : {});
 			const first = attemptProvider([{ status: "completed" }]);
 			let endChild: (error: Error) => void = () => {};
 			vi.mocked(first.ownerClient.wait).mockImplementation(
