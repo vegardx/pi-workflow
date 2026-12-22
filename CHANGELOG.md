@@ -35,6 +35,8 @@ surfaces described in
   wait forever.
 - A run is no longer refused as "lease unavailable" when nothing listens on its
   port: an outgoing connection uses it, or it was released a moment ago.
+- `workflow_wait` ends when its turn is interrupted, so Escape works and
+  quitting no longer hangs on it. The run continues.
 
 ## 8.0.0
 

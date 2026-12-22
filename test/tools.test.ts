@@ -232,6 +232,21 @@ const TOOL_NAMES: readonly WorkflowToolName[] = [
 ];
 
 describe("workflow tool declarations", () => {
+	it("stops waiting for a run when the turn is interrupted", async () => {
+		const never = {
+			wait: () => new Promise(() => undefined),
+		} as unknown as WorkflowService;
+		const wait = declaration("workflow_wait");
+		const turn = new AbortController();
+		const params = { runId: "workflow_abc123" } as never;
+		const waiting = wait.execute(never, params, turn.signal);
+		turn.abort();
+		await expect(waiting).rejects.toThrow("the workflow run continues");
+		await expect(wait.execute(never, params, turn.signal)).rejects.toThrow(
+			"the workflow run continues",
+		);
+	});
+
 	it("declares fourteen uniquely named frozen tools with closed parameter schemas", () => {
 		const names = WORKFLOW_TOOL_DECLARATIONS.map((tool) => tool.name);
 		expect(names).toEqual(TOOL_NAMES);

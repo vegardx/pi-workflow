@@ -391,9 +391,9 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 					`\n${theme.fg(isPartial ? "warning" : "success", display)}`,
 				);
 			},
-			async execute(_id, params, _signal, _onUpdate, ctx) {
+			async execute(_id, params, signal, _onUpdate, ctx) {
 				const runtime = await getService(ctx);
-				let value: unknown = await declaration.execute(runtime, params);
+				let value: unknown = await declaration.execute(runtime, params, signal);
 				if (declaration.name === "workflow_propose") {
 					value = await maybeAdmitProposal(
 						ctx,
