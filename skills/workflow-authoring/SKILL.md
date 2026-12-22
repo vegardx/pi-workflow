@@ -1171,6 +1171,20 @@ like a static definition, then:
    `importPolicySha256`) invalidates the approval: "Dynamic workflow proposal predates the current host API; propose the source again." and "Dynamic workflow import policy changed since approval.". Propose again and ask for
    a new approval.
 
+A dynamic workflow can name the agents this package ships in any project,
+without a definition of its own there. A task may ask for the tools and
+workspace its agent allows, and for nothing else:
+
+| Agent | Tools | Workspace |
+| --- | --- | --- |
+| `implementer` | `read`, `grep`, `find`, `ls`, `edit`, `write`, `bash` | `worktree` |
+| `planner`, `researcher`, `reviewer`, `lens-reviewer`, `adjudicator` | `read`, `grep`, `find`, `ls` | `read-only` |
+
+Only `implementer` can run a command, so have it run the checks and report the
+result for a reviewer to read. Any other agent must be defined in
+`<agentDir>/agents` or the trusted project's `.pi/agents`. A name or tool that
+is not there fails its task at preflight, after the approval.
+
 How the source runs:
 
 - `ctx` is exactly the `WorkflowContext` described above, with the same

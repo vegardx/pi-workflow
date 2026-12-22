@@ -458,7 +458,9 @@ A root loads `*.workflow.ts|mts|js|mjs` only, so other files may live under
 one. `workflows/agents/*.md` uses that: the agent definitions a builtin names
 travel with the package beside the definitions that name them. A run composed
 from a root with an `agents/` directory lowers that directory's canonical path
-onto every subagent request it makes, as `SubagentRequest.agentRoots`, and
+onto every subagent request it makes, as `SubagentRequest.agentRoots`. A
+dynamic run, which has no root of its own, uses those of the registered
+`builtin` roots, so the agents the package ships resolve in any project; and
 pi-subagent resolves the named definition from it under `package` scope. The
 roots are the run's, not the task's: they are not part of a task spec's
 identity, because which directory a definition was loaded from belongs to this

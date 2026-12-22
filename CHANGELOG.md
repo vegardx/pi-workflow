@@ -25,6 +25,10 @@ surfaces described in
 - `resume` without `taskId` continues every interrupted task instead of
   refusing when there are several.
 
+### Added
+
+- A workflow written for one task can name the agents this package ships.
+
 ### Fixed
 
 - Stopping a dynamic workflow while its Linux sandbox was still starting could

@@ -1518,17 +1518,27 @@ export async function createWorkflowService(
 	async function agentRootsFor(
 		workflow: DiscoveredWorkflow,
 	): Promise<readonly string[]> {
-		// A dynamic definition's root is the proposal store, not a definition
-		// root a package or project curates; it ships no templates.
-		if (workflow.scope === "dynamic") return [];
-		if (!path.isAbsolute(workflow.root)) return [];
-		const directory = path.join(workflow.root, "agents");
-		try {
-			if (!(await lstat(directory)).isDirectory()) return [];
-			return [await realpath(directory)];
-		} catch {
-			return [];
+		// A dynamic definition's root is the proposal store, which ships no
+		// templates. It names the package's own instead, or it could only run in
+		// a project that happens to define the agents it was written against.
+		const roots =
+			workflow.scope === "dynamic"
+				? (options.registeredRoots ?? [])
+						.filter((root) => root.scope === "builtin")
+						.map((root) => root.path)
+				: [workflow.root];
+		const directories: string[] = [];
+		for (const root of roots) {
+			if (!path.isAbsolute(root)) continue;
+			const directory = path.join(root, "agents");
+			try {
+				if (!(await lstat(directory)).isDirectory()) continue;
+				directories.push(await realpath(directory));
+			} catch {
+				// A root without templates contributes none.
+			}
 		}
+		return directories;
 	}
 
 	async function compose(
