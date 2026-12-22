@@ -321,7 +321,10 @@ settled usage + active declared reservations + candidate declared maximum
 A configured workflow token budget therefore requires every admitted task to
 declare `totalTokens`. Active reservations defer otherwise admissible work;
 settled usage replaces each reservation. Incomplete usage evidence stops further
-spending. Provider cost can still overshoot by one in-flight model response, so
+spending, with one exception: an interrupted attempt that a person resumed
+counts at its recorded usage, which lacks at most the model response that was
+cut off. `usageComplete` still reports the gap. Provider cost can still
+overshoot by one in-flight model response, so
 a post-settlement overage fails the workflow. Reaching the persisted deadline
 runs the normal stop/drain path; uncertain cleanup remains `cleanup-blocked`.
 
@@ -1278,9 +1281,11 @@ a record without a handoff commit yields no `handoff` field, and any other
 malformed record is an observation error. Repository root, worktree path,
 record path, branch, ref names, and timestamps are never persisted. A
 read-only task whose settlement carries a handoff is rejected ("read-only task
-settlement carries a handoff"), a handoff naming an attempt other than the
-current one is rejected ("settlement handoff names another attempt"), and an
-`abandoned` settlement may not carry one.
+settlement carries a handoff"), a handoff naming an attempt whose worktree the
+current one does not work in is rejected ("settlement handoff names another
+attempt"), and an `abandoned` settlement may not carry one. A resume keeps the
+worktree of the attempt it continues, so its handoff names the attempt that
+created it; a retry has a worktree of its own.
 
 The agent execution ladder for a completed worktree child is `settled →
 artifact-imported → handoff-resolved → release-intended → released →

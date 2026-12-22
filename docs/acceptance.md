@@ -290,7 +290,8 @@ An in-memory-only successful drive does not satisfy the first slice.
   the receipted attempts, and terminal evidence names the final attempt;
 - settled cost, tokens, and runtime are summed across every attempt of an
   execution for admission and the post-settlement overage check, and an
-  incomplete settlement in any attempt fails closed;
+  incomplete settlement in any attempt fails closed, except an interrupted one
+  that a person resumed;
 - the finalizer and scheduler verify, release, and reconcile the current
   attempt (`currentSubagentAttemptId`), not the launch receipt's attempt;
 - the runtime contract publishes `retryAttempts: true`,

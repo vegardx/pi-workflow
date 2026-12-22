@@ -480,6 +480,23 @@ function carriesContinuedHandoff(
 	);
 }
 
+/**
+ * Whether the current attempt works in the worktree `attemptId` created, whose
+ * hand-off is named by its creator: a resume keeps the worktree it was
+ * interrupted in, and a retry starts a new one.
+ */
+function ownsWorktreeOf(
+	projection: TaskExecutionProjection,
+	attemptId: string,
+): boolean {
+	for (const attempt of [...(projection.attempts ?? [])].reverse()) {
+		if (attempt.receiptSequence === undefined) continue;
+		if (attempt.subagentAttemptId === attemptId) return true;
+		if (attempt.kind === "retry") return false;
+	}
+	return projection.launchReceipt?.subagentAttemptId === attemptId;
+}
+
 function receiptedAttempts(
 	projection: TaskExecutionProjection,
 	kind?: "retry" | "resume",
@@ -1426,7 +1443,7 @@ function applyEvent(
 					fail("read-only task settlement carries a handoff", event.sequence);
 				}
 				if (
-					evidence.handoff.attemptId !== currentSubagentAttemptId(projection) &&
+					!ownsWorktreeOf(projection, evidence.handoff.attemptId) &&
 					!carriesContinuedHandoff(
 						state,
 						projection,
@@ -1785,8 +1802,7 @@ function applyEvent(
 				!settlement ||
 				observation.status !== "completed" ||
 				input.data.subagentRunId !== receipt.subagentRunId ||
-				(input.data.subagentAttemptId !==
-					currentSubagentAttemptId(projection) &&
+				(!ownsWorktreeOf(projection, input.data.subagentAttemptId) &&
 					!carriesContinuedHandoff(
 						state,
 						projection,

@@ -37,6 +37,11 @@ surfaces described in
   port: an outgoing connection uses it, or it was released a moment ago.
 - `workflow_wait` ends when its turn is interrupted, so Escape works and
   quitting no longer hangs on it. The run continues.
+- A run whose session crashed can be resumed: leftover agents are reconciled
+  first instead of failing the run.
+- A resumed worktree task can finish. Its hand-off names the attempt that
+  created the worktree, which was rejected, and the usage lost when the earlier
+  attempt was cut off failed the run.
 
 ## 8.0.0
 

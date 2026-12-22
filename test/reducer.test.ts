@@ -619,6 +619,7 @@ describe("workflow event reducer", () => {
 			totalTokens: 0,
 			runtimeMs: 0,
 			usageComplete: true,
+			gapsResumed: true,
 		});
 		const launched: TaskExecutionProjection = {
 			...created,
@@ -638,6 +639,7 @@ describe("workflow event reducer", () => {
 			totalTokens: 15,
 			runtimeMs: 100,
 			usageComplete: true,
+			gapsResumed: true,
 		});
 		const retried: TaskExecutionProjection = {
 			...launched,
@@ -670,6 +672,7 @@ describe("workflow event reducer", () => {
 			totalTokens: 30,
 			runtimeMs: 300,
 			usageComplete: false,
+			gapsResumed: false,
 		});
 	});
 

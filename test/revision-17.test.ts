@@ -348,7 +348,8 @@ function launchLadder(
 
 function observed(
 	execution: AgentTaskExecutionRecord,
-	status: "active" | "completed" | "failed" | "abandoned",
+	status: "active" | "completed" | "failed" | "interrupted" | "abandoned",
+	attemptId = childIds(execution).subagentAttemptId,
 ): WorkflowEventInput {
 	const child = childIds(execution);
 	return {
@@ -356,7 +357,7 @@ function observed(
 		data: {
 			executionId: execution.id,
 			subagentRunId: child.subagentRunId,
-			subagentAttemptId: child.subagentAttemptId,
+			subagentAttemptId: attemptId,
 			status,
 		},
 	};
@@ -1051,6 +1052,59 @@ describe("revision 17 child settlement", () => {
 				),
 			]),
 		).toThrow("settlement handoff names another attempt");
+	});
+
+	it("accepts the handoff of the worktree a resumed attempt continued in", () => {
+		const graph = worktreeGraph();
+		const { subagentRunId, subagentAttemptId } = childIds(graph.execution);
+		const state = reduce([
+			...graph.events,
+			...launchLadder(graph.execution, workspaceMode(graph.task)),
+			observed(graph.execution, "interrupted"),
+			settled(graph.execution, {
+				...failedEvidence(),
+				status: "interrupted",
+				failure: {
+					code: "seat-interruption",
+					origin: "operator",
+					retry: "resume",
+					message: "Seat shutdown",
+					guidance: "Resume.",
+				},
+			}),
+			{
+				type: "task-execution-attempt-intended",
+				data: {
+					executionId: graph.execution.id,
+					subagentRunId,
+					kind: "resume",
+					ordinal: 2,
+					previousAttemptId: subagentAttemptId,
+					failureCode: "seat-interruption",
+					failureRetry: "resume",
+					origin: "operator",
+					reason: "Resumed.",
+				},
+			},
+			{
+				type: "task-execution-attempt-receipted",
+				data: {
+					executionId: graph.execution.id,
+					subagentRunId,
+					ordinal: 2,
+					subagentAttemptId: "attempt_resumed",
+					status: "active",
+				},
+			},
+			observed(graph.execution, "completed", "attempt_resumed"),
+			settled(graph.execution, {
+				...completedEvidence(handoffEvidence(graph.execution)),
+				attemptOrdinal: 2,
+			}),
+			...resultImport(graph),
+			...handoffImport(graph),
+		]);
+		expect(projectionOf(state, graph.execution).phase).toBe("handoff-resolved");
 	});
 
 	it("rejects an abandoned settlement that carries a handoff", () => {
