@@ -484,7 +484,7 @@ export type ExtensionApiPins = [
 	Assert<
 		Equal<
 			Parameters<WorkflowToolDeclaration["execute"]>,
-			[WorkflowService, unknown]
+			[WorkflowService, unknown, (AbortSignal | undefined)?]
 		>
 	>,
 	Assert<

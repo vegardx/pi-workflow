@@ -67,6 +67,8 @@ export interface WorkflowToolDeclaration<
 	execute(
 		service: WorkflowService,
 		params: Static<TParams>,
+		/** Aborted when the user interrupts the turn or quits Pi. */
+		signal?: AbortSignal,
 	): Promise<WorkflowToolOutput<TOutput>>;
 	/**
 	 * Renders a schema-valid value as bounded JSON for the model context.
@@ -81,6 +83,24 @@ export interface WorkflowToolDeclaration<
 
 /** Every tool text block fits this many bytes of pretty-printed JSON. */
 export const MAX_TOOL_OUTPUT_BYTES = 48 * 1024;
+
+/**
+ * Gives up waiting, not the work: Pi does not shut its extensions down before
+ * the running tool returns, so a wait that ignored the signal would keep a
+ * quitting session, and the agents it pays for, alive until the run ends.
+ */
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return work;
+	return new Promise((resolve, reject) => {
+		const onAbort = () =>
+			reject(new Error("Stopped waiting; the workflow run continues."));
+		if (signal.aborted) onAbort();
+		else signal.addEventListener("abort", onAbort, { once: true });
+		work
+			.then(resolve, reject)
+			.finally(() => signal.removeEventListener("abort", onAbort));
+	});
+}
 
 function serialize(value: unknown): string {
 	return JSON.stringify(value, null, 2);
@@ -513,9 +533,9 @@ export const WORKFLOW_TOOL_DECLARATIONS: readonly WorkflowToolDeclaration[] =
 				{ additionalProperties: false },
 			),
 			output: WorkflowServiceWaitViewSchema,
-			execute(service, params) {
+			execute(service, params, signal) {
 				const { runId, ...options } = params;
-				return service.wait(runId, options);
+				return untilAborted(service.wait(runId, options), signal);
 			},
 			summarizeCall: (params) =>
 				params.timeoutMs
