@@ -41,13 +41,13 @@ export interface SettledAgentUsage {
 	readonly runtimeMs: number;
 	readonly usageComplete: boolean;
 	/**
-	 * Whether every incomplete settlement is an interruption a person resumed.
+	 * Whether every incomplete settlement is an interruption that was resumed.
 	 * Its recorded usage lacks at most the model response that was cut off.
 	 */
 	readonly gapsResumed: boolean;
 }
 
-function resumedByOperator(
+function wasResumed(
 	projection: TaskExecutionProjection,
 	evidence: { readonly status: string; readonly attemptOrdinal: number },
 ): boolean {
@@ -55,7 +55,6 @@ function resumedByOperator(
 		evidence.status === "interrupted" &&
 		(projection.attempts ?? []).some(
 			(attempt) =>
-				attempt.origin === "operator" &&
 				attempt.kind === "resume" &&
 				attempt.receiptSequence !== undefined &&
 				attempt.ordinal === evidence.attemptOrdinal + 1,
@@ -82,7 +81,7 @@ export function settledAgentUsage(
 		usageComplete &&= settlement.evidence.usageComplete;
 		gapsResumed &&=
 			settlement.evidence.usageComplete ||
-			resumedByOperator(projection, settlement.evidence);
+			wasResumed(projection, settlement.evidence);
 	}
 	return { cost, totalTokens, runtimeMs, usageComplete, gapsResumed };
 }

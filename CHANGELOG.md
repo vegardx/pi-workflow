@@ -41,7 +41,8 @@ surfaces described in
   first instead of failing the run.
 - A resumed worktree task can finish. Its hand-off names the attempt that
   created the worktree, which was rejected, and the usage lost when the earlier
-  attempt was cut off failed the run.
+  attempt was cut off failed the run, whether a person or the task's own
+  `resume` policy continued it.
 
 ## 8.0.0
 

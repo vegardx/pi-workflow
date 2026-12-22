@@ -480,13 +480,7 @@ describe("settledWorkflowUsage", () => {
 
 	it.each([
 		["a person resumed it", "operator", "interrupted", true, undefined],
-		[
-			"a policy resumed it",
-			"policy",
-			"interrupted",
-			true,
-			"Workflow child usage evidence is incomplete.",
-		],
+		["a policy resumed it", "policy", "interrupted", true, undefined],
 		[
 			"the attempt failed instead",
 			"operator",

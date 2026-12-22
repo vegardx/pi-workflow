@@ -321,8 +321,8 @@ settled usage + active declared reservations + candidate declared maximum
 A configured workflow token budget therefore requires every admitted task to
 declare `totalTokens`. Active reservations defer otherwise admissible work;
 settled usage replaces each reservation. Incomplete usage evidence stops further
-spending, with one exception: an interrupted attempt that a person resumed
-counts at its recorded usage, which lacks at most the model response that was
+spending, with one exception: an interrupted attempt that was resumed, by a
+person or by the task's own `resume` policy, counts at its recorded usage, which lacks at most the model response that was
 cut off. `usageComplete` still reports the gap. Provider cost can still
 overshoot by one in-flight model response, so
 a post-settlement overage fails the workflow. Reaching the persisted deadline

@@ -7,7 +7,7 @@ export interface WorkflowSettledUsage {
 	readonly totalTokens: number;
 	readonly childRuntimeMs: number;
 	readonly usageComplete: boolean;
-	/** Every gap is an interruption a person resumed, so spending may go on. */
+	/** Every gap is an interruption that was resumed, so spending may go on. */
 	readonly gapsResumed?: boolean;
 	/** Fixed string naming the first incomplete evidence that stops spending. */
 	readonly incompleteReason?: string;
