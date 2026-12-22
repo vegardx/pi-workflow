@@ -510,6 +510,10 @@ function createNormalizer(): (value: unknown) => unknown {
 			if (id?.[1]) return alias(id[1], value);
 			if (TIMESTAMP.test(value)) return "<timestamp>";
 		}
+		// Wall-clock measurements: a support task may round to 0 ms or 1 ms.
+		if (key === "durationMs" && typeof value === "number") {
+			return "<duration>";
+		}
 		return value;
 	};
 	return walk;
