@@ -75,7 +75,7 @@ const RUN_AWAITS_REASON = "Workflow run awaits a checkpoint decision.";
 const RECOVERY_REASON = "Explicit invalidation re-executes invalidated tasks.";
 const REMATERIALIZATION_REASON = "Explicit invalidation re-executes the task.";
 const ROGUE_ENTRY = new URL(
-	"./fixtures/dynamic-rogue-worker.ts",
+	"./fixtures/dynamic-rogue-worker.mjs",
 	import.meta.url,
 );
 /**
@@ -377,7 +377,7 @@ function definitionFor(source: string, options: DefinitionOptions) {
 		supportHelpers: [ECHO_SPEC],
 		createdAt: CREATED_AT,
 		overrides: { ...BOOT_ALLOWANCE, ...options.overrides },
-		onBoot: (info) => options.boots.push(info.threadId),
+		onBoot: (info) => options.boots.push(info.processId),
 	});
 }
 
@@ -704,7 +704,6 @@ describe("dynamic VM failure reasons in the journal", () => {
 				resourceLimits: {
 					maxOldGenerationSizeMb: 48,
 					maxYoungGenerationSizeMb: 8,
-					codeRangeSizeMb: 16,
 					stackSizeMb: 4,
 				},
 			},

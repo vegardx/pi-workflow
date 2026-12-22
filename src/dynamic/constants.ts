@@ -5,7 +5,7 @@
  */
 
 /** Bump on any shim or RPC semantic change that no constant captures. */
-export const DYNAMIC_HOST_API_REVISION = 1;
+export const DYNAMIC_HOST_API_REVISION = 2;
 export const DYNAMIC_REF_PREFIX = "dynamic:";
 export const DYNAMIC_REF_PATTERN = /^dynamic:[a-f0-9]{64}$/;
 export const MAX_DYNAMIC_SOURCE_BYTES = 256 * 1024;
@@ -24,14 +24,12 @@ export const MAX_DYNAMIC_VM_ERROR_CHARS = 1_024;
 /** UI only, not in hostApi. */
 export const MAX_DYNAMIC_APPROVAL_RENDER_BYTES = 64 * 1024;
 export const DYNAMIC_VM_BOOT_TIMEOUT_MS = 10_000;
-export const DYNAMIC_VM_MANIFEST_TIMEOUT_MS = 5_000;
+export const DYNAMIC_VM_MANIFEST_TIMEOUT_MS = 10_000;
 export const DYNAMIC_VM_COMPUTE_TIMEOUT_MS = 30_000;
-export const DYNAMIC_VM_SYNC_WAIT_MS = 30_000;
 export const DYNAMIC_VM_ABORT_GRACE_MS = 1_000;
 export const DYNAMIC_VM_RESOURCE_LIMITS = Object.freeze({
 	maxOldGenerationSizeMb: 256,
 	maxYoungGenerationSizeMb: 32,
-	codeRangeSizeMb: 16,
 	stackSizeMb: 4,
 });
 export const DYNAMIC_VM_CODE_GENERATION = Object.freeze({

@@ -2637,13 +2637,12 @@ the feature flag `serviceProviderStart: true`, which is what a consumer pins.
 ## Dynamic workflows
 
 A dynamic workflow is `defineWorkflow` source proposed as text and executed in
-a worker-thread VM against the ordinary static runtime after a human approved
+a sandboxed process against the ordinary static runtime after a human approved
 it. The runtime contract publishes `dynamicWorkflows: true`. Nothing below
 runs without Pi project trust: every dynamic service method first refuses
 with `validation` "Dynamic workflows require project trust." when the project
-is untrusted (D10: the source is untrusted orchestration input executing in a
-determinism boundary inside a trusted process, and a run executes against the
-project). The user-fixed rules of the design are: approval is
+is untrusted (D10: the source is untrusted orchestration input, and a run
+executes against the project). The user-fixed rules of the design are: approval is
 human-only through a Pi command with an explicit `ctx.ui.confirm`, never a
 model tool; approval records are definition-level (per source digest) and
 copied into every run directory; dynamic runs are root runs (depth 0) that
@@ -2914,13 +2913,19 @@ in the worker); `compatibility.json` records `transformer: { package:
 
 ### The VM
 
-Each drive spawns one `node:worker_threads` worker
-(`resourceLimits: DYNAMIC_VM_RESOURCE_LIMITS` = 256 MiB old generation, 32 MiB
-young generation, 16 MiB code range, 4 MiB stack; `env: {}`; captured and
-discarded stdout/stderr; named `pi-workflow-dynamic:<first 12 hex of the
-digest>`) with `workerData` `{ mode: "manifest" | "run", source,
-sourceSha256, filename: "dynamic:<sha>.workflow.ts", supportHelpers,
-syncBuffer, syncPort }`. The worker pins the transformer version, waits for
+Each drive spawns one Node.js process inside an operating-system sandbox:
+`sandbox-exec` on macOS, bubblewrap on Linux. Without one, extraction and runs
+fail with stage `boot` ("Dynamic workflows need an operating-system sandbox:
+sandbox-exec on macOS or bubblewrap (bwrap) on Linux."); there is no
+unsandboxed fallback. The process may read its own compiled code, that code's
+dependencies, and system libraries. It cannot read anything else, write a file,
+open a socket, start a program, or signal another process, and it starts with an
+empty environment. Node's permission model repeats the file and process limits
+inside. Heap limits come from `DYNAMIC_VM_RESOURCE_LIMITS` (256 MiB old
+generation, 32 MiB young generation, 4 MiB stack); stderr is kept only as the
+cause of a crash. The host first sends `boot { data }` with `{ mode:
+"manifest" | "run", source, sourceSha256, filename:
+"dynamic:<sha>.workflow.ts", supportHelpers }`. The worker pins the transformer version, waits for
 `start { input, runId, cwd, seed, epochMs }`, transforms the source with
 `amaro` in transform mode (full TypeScript: enums, parameter properties,
 `satisfies`, namespaces; `module Foo {}` is an error; `import type` and
@@ -2958,16 +2963,17 @@ deletion after the prelude with the message a frozen object gives
 exposed: `typeof process`, `require`, `fetch`, `setTimeout`,
 `structuredClone`, `TextEncoder`, and `queueMicrotask` are all `"undefined"`
 in the context, `eval` and `new Function` throw `EvalError`, and `import()`
-rejects because the script has no dynamic-import callback. The worker
-thread's own realm still has `process` (with an empty environment); the VM
-context does not. The worker-thread VM is a determinism and API boundary,
-not an OS security boundary.
+rejects because the script has no dynamic-import callback. The process's own
+realm still has `process`, and source can reach it: `node:vm` is a determinism
+and API boundary. The security boundary is the sandbox around the process.
 
 ### RPC bridge
 
-All VM→host traffic and asynchronous host→VM traffic travel on the worker's
-main channel; only `reply` messages answering `call` requests travel on a
-dedicated `syncPort`. VM→host messages (`DynamicVmMessageSchema`) are `ready
+Messages are newline-delimited JSON over the process's pipes: VM→host traffic
+on stdout, asynchronous host→VM traffic on file descriptor 3, and only `reply`
+messages answering `call` requests on stdin. A line that exceeds the message
+bound, is not JSON, or holds a `__proto__` key is fatal before it is parsed
+further. VM→host messages (`DynamicVmMessageSchema`) are `ready
 { manifest }`, `call { id, method, args }` for the synchronous methods
 (`DYNAMIC_SYNC_METHODS` = `agent`, `agentInNamespace`, `checkpoint`,
 `finalize`, `log`, `phase`, `support`, `workflow`), `await { id, method,
@@ -3013,18 +3019,15 @@ host-side) and are rethrown into the source with the names preserved
 (`WorkflowMaterializationError`, `StaticWorkflowRuntimeError`, plain
 `Error`, `DynamicWorkflowHostError`).
 
-Synchronous declarations: the shim's `syncCall` posts `call`, then blocks in
-`Atomics.wait` on a 4-byte shared flag for at most `DYNAMIC_VM_SYNC_WAIT_MS`
-(30000 ms; "Dynamic workflow host did not answer a synchronous declaration
-within 30000 ms." names the effective wait) and reads the reply with
-`receiveMessageOnPort` ("Dynamic workflow host answered the wrong
-synchronous call." if it is missing or names another id). The host answers a
+Synchronous declarations: the shim's `syncCall` posts `call`, then blocks
+reading stdin until the reply arrives ("Dynamic workflow host answered the
+wrong synchronous call." if it names another id). The host answers a
 `call` synchronously inside its message handler by invoking the static
 context method (`phase`, `log`, `agent`, `support`, `workflow`, `checkpoint`,
 `finalize`) or, for `agentInNamespace`, the non-enumerable symbol-keyed host
 bridge on the context (`workflowHostBridge`, which does what `fanOut`'s
-per-item body does and is not exported from the package), then posts the
-reply on `syncPort`, stores the flag, and notifies. `fanOut`, `fanIn`, and
+per-item body does and is not exported from the package), then writes
+the reply. `fanOut`, `fanIn`, and
 `pipeline` are lowered in the shim with the static runtime's validations and
 messages verbatim ("Workflow fan-out namespace is invalid.", "Workflow
 fan-out exceeds 64 items.", "Workflow fan-out options are invalid.",
@@ -3038,16 +3041,16 @@ is normative and tested: (R1) the host answers a `call` synchronously within
 the message handler, with no `await` on that path; (R2) the VM has at most
 one outstanding `call` and blocks until it is answered; (R3) the host never
 sends the VM a message that requires a VM reply (`start`, `reply`, and
-`abort` are one-way); (R4) `await` requests are answered on the main channel
+`abort` are one-way); (R4) `await` requests are answered on the asynchronous channel
 and the shim awaits a promise, so barrier drives of any duration cannot
-deadlock the VM; (R5) the `Atomics.wait` timeout is a fail-safe for a hung
-host, not a scheduling mechanism.
+deadlock the VM; (R5) a host
+that goes away closes the channel, which ends the blocked process.
 
 Asynchronous barriers: `ctx.result`, `ctx.results`, `ctx.settled`, and
 `ctx.handoff` post `await` ("Workflow barrier target is not a task handle."
 for a non-handle; `ctx.handoff` requires a worktree handle, "Workflow handoff
 barrier requires a worktree task handle.") and return a promise settled by
-the main-channel reply; several may be outstanding. The host resolves the
+the asynchronous reply; several may be outstanding. The host resolves the
 refs and runs the ordinary `ctx.result`/`results`/`settled`/`handoff`, which
 prepare the barrier and drive the scheduler exactly as for static source;
 values are deep-frozen in the VM before they are returned. A `results` or
@@ -3074,14 +3077,12 @@ aborted before boot is refused with the same reason without spawning.
 Termination and watchdogs: the worker is always terminated before the drive
 settles (success, failure, park, abort, and a terminate failure never replaces
 the primary outcome). Host timers are `unref`'d: the boot watchdog runs from
-spawn to `ready` (`DYNAMIC_VM_BOOT_TIMEOUT_MS` = 10000 ms in run mode, 5000
-ms in manifest mode); the compute watchdog is armed after `ready` and
+spawn to `ready` (`DYNAMIC_VM_BOOT_TIMEOUT_MS` = 10000 ms in both modes); the compute watchdog is armed after `ready` and
 re-armed after every answered request while no `await` is outstanding,
 cleared on any VM message, and paused while a barrier is outstanding
 (`DYNAMIC_VM_COMPUTE_TIMEOUT_MS` = 30000 ms); the message-count bound is the
-guard's; a worker `error` with `ERR_WORKER_OUT_OF_MEMORY` is the memory
-failure; an `exit` before `done`/`failed` and any other `error` are exit
-failures. A `DynamicVm` runs once ("Dynamic workflow VM has already run.").
+guard's; V8's out-of-memory report is the memory failure; any other end
+of the process before `done`/`failed` is an exit failure. A `DynamicVm` runs once ("Dynamic workflow VM has already run.").
 
 ### Definition, failure reasons, and parity
 
@@ -3098,8 +3099,8 @@ a new static runtime per drive and the worker is spawned inside `run`, every
 restart, park, and invalidation recovery re-executes the source from entry in
 a fresh worker and replays the persisted prefix exactly as static source does.
 Of the `DynamicVmBridgeOverrides`, the service sets only `bootTimeoutMs` and
-`computeTimeoutMs`, from its `dynamic` option; `resourceLimits`, `syncWaitMs`,
-and `workerEntry` are test-only and never set by the service.
+`computeTimeoutMs`, from its `dynamic` option; `resourceLimits` and
+`workerEntry` are test-only and never set by the service.
 
 Every failure is a `DynamicWorkflowExecutionError` with a `stage` (`boot`,
 `transform`, `manifest`, `source`, `protocol`, `watchdog`, `memory`, `exit`,

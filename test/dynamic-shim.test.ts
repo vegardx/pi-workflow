@@ -22,13 +22,10 @@ import {
 	DYNAMIC_SHIM_EXPORTS,
 } from "../src/dynamic/constants.js";
 import {
-	answerDynamicCallSync,
-	createDynamicSyncChannel,
 	createDynamicVmMessageGuard,
 	type DynamicAwaitMessage,
 	type DynamicCallMessage,
 	type DynamicStartMessage,
-	type DynamicSyncChannel,
 	type DynamicTaskHandleRef,
 	type DynamicVmMessage,
 	MSG_BARRIER_TARGET_NOT_HANDLE,
@@ -127,8 +124,8 @@ function fakeHandleRef(
 }
 
 /**
- * An in-thread host: `call` messages are answered synchronously (before the
- * shim even reaches `Atomics.wait`), `await` messages asynchronously on the
+ * An in-process host: `call` messages are answered synchronously (before the
+ * shim even asks for the reply), `await` messages asynchronously on the
  * main channel, and every VM message is recorded and admitted through the
  * real guard.
  */
@@ -137,7 +134,7 @@ function fakeHost(handlers: {
 	onAwait?: (message: DynamicAwaitMessage) => Promise<unknown>;
 	aborted?: () => boolean;
 }) {
-	const channel: DynamicSyncChannel = createDynamicSyncChannel();
+	const replies: unknown[] = [];
 	const stream: DynamicVmMessage[] = [];
 	const guard = createDynamicVmMessageGuard();
 	let session: DynamicVmSession | undefined;
@@ -158,8 +155,7 @@ function fakeHost(handlers: {
 		(async (message: DynamicAwaitMessage) =>
 			message.handles.map((handle) => ({ from: handle.ref.taskId })));
 	const transport: DynamicShimTransport = {
-		syncBuffer: channel.syncBuffer,
-		syncPort: channel.workerPort,
+		receiveReply: () => replies.shift(),
 		post(message) {
 			stream.push(message);
 			const accepted = guard.accept(message);
@@ -170,7 +166,7 @@ function fakeHost(handlers: {
 					try {
 						value = dispatch(accepted);
 					} catch (error) {
-						answerDynamicCallSync(channel, {
+						replies.push({
 							type: "reply",
 							id: accepted.id,
 							ok: false,
@@ -180,7 +176,7 @@ function fakeHost(handlers: {
 						guard.answered(accepted.id);
 						return;
 					}
-					answerDynamicCallSync(channel, {
+					replies.push({
 						type: "reply",
 						id: accepted.id,
 						ok: true,
@@ -220,7 +216,6 @@ function fakeHost(handlers: {
 		},
 	};
 	return {
-		channel,
 		stream,
 		guard,
 		transport,
@@ -229,26 +224,11 @@ function fakeHost(handlers: {
 			session = createVmWorkflowContext(message, transport);
 			return session;
 		},
-		close() {
-			channel.hostPort.close();
-			channel.workerPort.close();
-		},
 	};
 }
 
-const hosts = new Set<ReturnType<typeof fakeHost>>();
-function host(
-	handlers: Parameters<typeof fakeHost>[0] = {},
-): ReturnType<typeof fakeHost> {
-	const created = fakeHost(handlers);
-	hosts.add(created);
-	return created;
-}
-
-afterEach(() => {
-	for (const created of hosts) created.close();
-	hosts.clear();
-});
+const host = (handlers: Parameters<typeof fakeHost>[0] = {}) =>
+	fakeHost(handlers);
 
 function calls(stream: readonly DynamicVmMessage[]) {
 	return stream.flatMap((message) =>
@@ -1524,7 +1504,6 @@ function bridgedDefinition(dynamic: WorkflowDefinition): WorkflowDefinition {
 				},
 				aborted: () => ctx.signal.aborted,
 			});
-			hosts.add(bridge);
 			const session = bridge.open({
 				type: "start",
 				input: ctx.input,

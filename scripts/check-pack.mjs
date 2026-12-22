@@ -241,14 +241,14 @@ try {
 	// provider.js and .d.ts, and workflows/agents/adjudicator.md) and 4 KiB
 	// under the old size bound, with the README, CHANGELOG, contracts and the
 	// skills carrying the routing and adjudication prose. Both bounds are
-	// raised deliberately: 216 entries (7 spare) and 3200 KiB (132 KiB spare).
-	if (workflow.entryCount > 216 || workflow.unpackedSize > 3200 * 1024) {
+	// raised deliberately: 226 entries (7 spare) and 3200 KiB (132 KiB spare).
+	if (workflow.entryCount > 226 || workflow.unpackedSize > 3200 * 1024) {
 		throw new Error(
 			`packed package exceeds release bounds: ${workflow.entryCount} entries, ${Math.ceil(workflow.unpackedSize / 1024)} KiB unpacked`,
 		);
 	}
 	process.stdout.write(
-		`packed ${workflow.filename}: ${workflow.entryCount} entries, ${Math.ceil(workflow.unpackedSize / 1024)} KiB unpacked (bounds 216 entries, 3200 KiB)\n`,
+		`packed ${workflow.filename}: ${workflow.entryCount} entries, ${Math.ceil(workflow.unpackedSize / 1024)} KiB unpacked (bounds 226 entries, 3200 KiB)\n`,
 	);
 	const rootExports = await readExportList(rootExportList);
 	const runtimeExports = await readExportList(runtimeExportList);

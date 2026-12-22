@@ -553,7 +553,7 @@ describe("dynamic identities", () => {
 	it("derives a stable host API digest from the constants", () => {
 		expect(deriveDynamicHostApiSha256()).toMatch(/^[a-f0-9]{64}$/);
 		expect(deriveDynamicHostApiSha256()).toBe(deriveDynamicHostApiSha256());
-		expect(DYNAMIC_HOST_API_REVISION).toBe(1);
+		expect(DYNAMIC_HOST_API_REVISION).toBe(2);
 		expect(DYNAMIC_SOURCE_APPROVAL_SCHEMA_SHA256).toMatch(/^[a-f0-9]{64}$/);
 	});
 

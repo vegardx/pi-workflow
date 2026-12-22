@@ -138,7 +138,7 @@ describe("workflow authoring skill", () => {
 		expect(skill).toContain("| `memoryBytes` |");
 		expect(skill).toContain("`workspace-budget`");
 		expect(skill).toContain(
-			"a determinism and API boundary, not an OS security boundary",
+			"runs in its own process without files, network, or other programs",
 		);
 		expect(skill).toContain("never state or assume a proposal is approved");
 		// Invalidation, retry, and resume have Pi tools and writer (worktree)

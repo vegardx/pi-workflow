@@ -1,6 +1,5 @@
-import { receiveMessageOnPort, Worker } from "node:worker_threads";
 import { Value } from "typebox/value";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createTaskHandle } from "../src/definition.js";
 import {
 	DYNAMIC_ASYNC_METHODS,
@@ -13,28 +12,20 @@ import {
 	MAX_DYNAMIC_VM_ERROR_CHARS,
 } from "../src/dynamic/constants.js";
 import {
-	answerDynamicCallSync,
 	boundDynamicReply,
 	checkDynamicCallArgs,
-	createDynamicSyncChannel,
 	createDynamicVmMessageGuard,
-	DYNAMIC_SYNC_BUFFER_BYTES,
-	DYNAMIC_SYNC_FLAG_ANSWERED,
-	DYNAMIC_SYNC_FLAG_INDEX,
-	DYNAMIC_SYNC_FLAG_PENDING,
+	DynamicBootMessageSchema,
 	type DynamicCallMessage,
 	DynamicHostMessageSchema,
 	type DynamicReplyMessage,
 	DynamicReplyMessageSchema,
-	type DynamicSyncChannel,
 	type DynamicTaskHandleRef,
 	DynamicTaskHandleRefSchema,
 	DynamicVmErrorSchema,
 	type DynamicVmMessage,
 	DynamicVmMessageSchema,
 	fromDynamicVmError,
-	hostSyncTimeoutMessage,
-	isDynamicWorkerData,
 	MSG_BARRIER_RESULT_TOO_LARGE,
 	MSG_HOST_WRONG_SYNC_REPLY,
 	MSG_VM_INVALID_MESSAGE,
@@ -44,6 +35,7 @@ import {
 	MSG_VM_TOO_MANY_MESSAGES,
 	measureDynamicMessageBytes,
 	DYNAMIC_RPC_MESSAGE_TYPES as REEXPORTED_MESSAGE_TYPES,
+	requestDynamicCallSync,
 	toDynamicArtifactHandleRef,
 	toDynamicTaskHandleRef,
 	toDynamicVmError,
@@ -368,27 +360,19 @@ describe("dynamic RPC bounds", () => {
 		);
 	});
 
-	it("recognises worker data with a real sync channel", () => {
-		const channel = createDynamicSyncChannel();
+	it("recognises boot data", () => {
 		const data = {
 			mode: "run",
 			source: "export default 1;",
 			sourceSha256: sha,
 			filename: `dynamic:${sha}.workflow.ts`,
 			supportHelpers: [],
-			syncBuffer: channel.syncBuffer,
-			syncPort: channel.workerPort,
 		};
-		expect(isDynamicWorkerData(data)).toBe(true);
-		expect(isDynamicWorkerData({ ...data, mode: "watch" })).toBe(false);
-		expect(
-			isDynamicWorkerData({ ...data, syncBuffer: new SharedArrayBuffer(8) }),
-		).toBe(false);
-		expect(isDynamicWorkerData({ ...data, syncPort: {} })).toBe(false);
-		expect(isDynamicWorkerData({ ...data, extra: 1 })).toBe(false);
-		expect(channel.syncBuffer.byteLength).toBe(DYNAMIC_SYNC_BUFFER_BYTES);
-		channel.hostPort.close();
-		channel.workerPort.close();
+		const accepts = (value: unknown) =>
+			Value.Check(DynamicBootMessageSchema, { type: "boot", data: value });
+		expect(accepts(data)).toBe(true);
+		expect(accepts({ ...data, mode: "watch" })).toBe(false);
+		expect(accepts({ ...data, extra: 1 })).toBe(false);
 	});
 });
 
@@ -511,289 +495,46 @@ describe("dynamic VM message guard", () => {
 });
 
 describe("dynamic synchronous bridge", () => {
-	const workers = new Set<Worker>();
-	const channels = new Set<DynamicSyncChannel>();
+	const call: DynamicCallMessage = {
+		type: "call",
+		id: 1,
+		method: "phase",
+		args: ["plan"],
+	};
+	const reply: DynamicReplyMessage = {
+		type: "reply",
+		id: 1,
+		ok: true,
+		value: null,
+		aborted: false,
+	};
 
-	afterEach(async () => {
-		await Promise.all([...workers].map((worker) => worker.terminate()));
-		workers.clear();
-		for (const channel of channels) {
-			channel.hostPort.close();
-			channel.workerPort.close();
-		}
-		channels.clear();
-	});
-
-	type Outcome =
-		| { type: "outcome"; reply: DynamicReplyMessage }
-		| { type: "outcome"; error: { name: string; message: string } };
-
-	function spawn(
-		calls: readonly Omit<DynamicCallMessage, "type">[],
-		onCall: (
-			message: DynamicCallMessage,
-			channel: DynamicSyncChannel,
-			received: readonly unknown[],
-		) => void,
-		waitMs?: number,
-	): Promise<{ outcomes: Outcome[]; messages: unknown[] }> {
-		const channel = createDynamicSyncChannel();
-		channels.add(channel);
-		const worker = new Worker(
-			new URL("./fixtures/dynamic-rpc-worker.ts", import.meta.url),
-			{
-				execArgv: ["--import", "tsx"],
-				workerData: {
-					syncBuffer: channel.syncBuffer,
-					syncPort: channel.workerPort,
-					calls,
-					...(waitMs === undefined ? {} : { waitMs }),
-				},
-				transferList: [channel.workerPort],
-			},
-		);
-		workers.add(worker);
-		const outcomes: Outcome[] = [];
-		const messages: unknown[] = [];
-		return new Promise((resolve, reject) => {
-			worker.on("error", reject);
-			worker.on("exit", (code) => {
-				if (code !== 0) reject(new Error(`worker exited ${code}`));
-			});
-			worker.on("message", (message: unknown) => {
-				// Nothing may throw out of this listener: it runs outside the
-				// test's promise chain, so a throw would become an unhandled
-				// error that fails the run without failing a test.
-				try {
-					messages.push(message);
-					const typed = message as { type: string };
-					if (typed.type === "call") {
-						onCall(message as DynamicCallMessage, channel, messages);
-					} else if (typed.type === "outcome") {
-						outcomes.push(message as Outcome);
-					} else if (typed.type === "finished") {
-						resolve({ outcomes, messages });
-					}
-				} catch (error) {
-					reject(error);
-				}
-			});
-		});
-	}
-
-	it("posts the reply before it flips the flag for the parked VM", () => {
-		const channel = createDynamicSyncChannel();
-		channels.add(channel);
-		const flag = new Int32Array(channel.syncBuffer);
-		const reply: DynamicReplyMessage = {
-			type: "reply",
-			id: 1,
-			ok: true,
-			value: { echoed: ["plan"] },
-			aborted: false,
-		};
-		expect(Atomics.load(flag, DYNAMIC_SYNC_FLAG_INDEX)).toBe(
-			DYNAMIC_SYNC_FLAG_PENDING,
-		);
-		answerDynamicCallSync(channel, reply);
-		// A woken VM reads the reply off its port after seeing the flag, so the
-		// reply must already be there once the flag says answered.
-		expect(Atomics.load(flag, DYNAMIC_SYNC_FLAG_INDEX)).toBe(
-			DYNAMIC_SYNC_FLAG_ANSWERED,
-		);
-		expect(receiveMessageOnPort(channel.workerPort)?.message).toEqual(reply);
-	});
-
-	it("answers calls synchronously inside the host message handler", async () => {
-		const guard = createDynamicVmMessageGuard();
-		const seen: string[] = [];
-		const acceptedTypes: string[] = [];
-		const parkedOnEntry: number[] = [];
-		const pendingOnEntry: (number | undefined)[] = [];
-		const pendingAfterAnswer: (number | undefined)[] = [];
-		const answeredBeforeAwaiting: boolean[] = [];
-		const { outcomes } = await spawn(
-			[
-				{ id: 1, method: "phase", args: ["plan"] },
-				{ id: 2, method: "agent", args: ["key", { agent: "r" }] },
-			],
-			(message, channel) => {
-				// Record only; the assertions run in the test body. A microtask
-				// scheduled here cannot run before this handler returns, so
-				// `answeredBeforeAwaiting` proves the answer preceded any await.
-				let microtasksRun = 0;
-				queueMicrotask(() => {
-					microtasksRun += 1;
-				});
-				acceptedTypes.push(guard.accept(message).type);
-				seen.push(message.method);
-				pendingOnEntry.push(guard.pendingCallId);
-				// The VM is parked on the flag until this handler answers. Reading
-				// the flag *after* answering would race the woken VM, which owns it
-				// and resets it to pending for its next call.
-				parkedOnEntry.push(
-					Atomics.load(
-						new Int32Array(channel.syncBuffer),
-						DYNAMIC_SYNC_FLAG_INDEX,
-					),
-				);
-				// R1: reply, flag, notify, all before this handler returns.
-				answerDynamicCallSync(channel, {
-					type: "reply",
-					id: message.id,
-					ok: message.method !== "agent",
-					...(message.method === "agent"
-						? {
-								error: { name: "WorkflowMaterializationError", message: "dup" },
-							}
-						: { value: { echoed: message.args } }),
-					aborted: false,
-				} as DynamicReplyMessage);
-				answeredBeforeAwaiting.push(microtasksRun === 0);
-				guard.answered(message.id);
-				pendingAfterAnswer.push(guard.pendingCallId);
-			},
-		);
-		expect(acceptedTypes).toEqual(["call", "call"]);
-		expect(seen).toEqual(["phase", "agent"]);
-		expect(pendingOnEntry).toEqual([1, 2]);
-		expect(parkedOnEntry).toEqual([
-			DYNAMIC_SYNC_FLAG_PENDING,
-			DYNAMIC_SYNC_FLAG_PENDING,
-		]);
-		expect(answeredBeforeAwaiting).toEqual([true, true]);
-		expect(pendingAfterAnswer).toEqual([undefined, undefined]);
-		expect(outcomes).toEqual([
-			{
-				type: "outcome",
-				reply: {
-					type: "reply",
-					id: 1,
-					ok: true,
-					value: { echoed: ["plan"] },
-					aborted: false,
-				},
-			},
-			{
-				type: "outcome",
-				reply: {
-					type: "reply",
-					id: 2,
-					ok: false,
-					error: { name: "WorkflowMaterializationError", message: "dup" },
-					aborted: false,
-				},
-			},
-		]);
-		expect(guard.pendingCallId).toBeUndefined();
-	});
-
-	it("blocks the VM until the host answers, one call at a time", async () => {
-		let sawOnlyTheCall = false;
-		const { outcomes } = await spawn(
-			[
-				{ id: 1, method: "log", args: ["first"] },
-				{ id: 2, method: "log", args: ["second"] },
-			],
-			(message, channel, received) => {
-				if (message.id === 1) {
-					// R2: nothing else arrives while the worker is parked in Atomics.wait.
-					const before = received.length;
-					setTimeout(() => {
-						sawOnlyTheCall = received.length === before;
-						answerDynamicCallSync(channel, {
-							type: "reply",
-							id: 1,
-							ok: true,
-							value: null,
-							aborted: false,
-						});
-					}, 150);
-					return;
-				}
-				answerDynamicCallSync(channel, {
-					type: "reply",
-					id: message.id,
-					ok: true,
-					value: null,
-					aborted: true,
-				});
-			},
-		);
-		expect(sawOnlyTheCall).toBe(true);
+	it("posts the call before it waits for the reply", () => {
+		const order: unknown[] = [];
 		expect(
-			outcomes.map((outcome) => "reply" in outcome && outcome.reply.id),
-		).toEqual([1, 2]);
-		expect(outcomes[1]).toEqual({
-			type: "outcome",
-			reply: { type: "reply", id: 2, ok: true, value: null, aborted: true },
-		});
+			requestDynamicCallSync(
+				{
+					post: (message) => order.push(message),
+					receiveReply: () => {
+						order.push("wait");
+						return reply;
+					},
+				},
+				call,
+			),
+		).toEqual(reply);
+		expect(order).toEqual([call, "wait"]);
 	});
 
-	it("times out on a host that never notifies", async () => {
-		const { outcomes } = await spawn(
-			[{ id: 1, method: "phase", args: ["plan"] }],
-			() => undefined,
-			200,
-		);
-		expect(outcomes).toEqual([
-			{
-				type: "outcome",
-				error: {
-					name: "DynamicWorkflowHostError",
-					message: hostSyncTimeoutMessage(200),
-				},
-			},
-		]);
-		expect(hostSyncTimeoutMessage(30_000)).toBe(
-			"Dynamic workflow host did not answer a synchronous declaration within 30000 ms.",
-		);
-	});
-
-	it("rejects a reply for another call or a notify without a reply", async () => {
-		const { outcomes } = await spawn(
-			[
-				{ id: 1, method: "phase", args: ["plan"] },
-				{ id: 2, method: "phase", args: ["plan"] },
-			],
-			(message, channel) => {
-				if (message.id === 1) {
-					answerDynamicCallSync(channel, {
-						type: "reply",
-						id: 99,
-						ok: true,
-						value: null,
-						aborted: false,
-					});
-					return;
-				}
-				const flag = new Int32Array(channel.syncBuffer);
-				Atomics.store(
-					flag,
-					DYNAMIC_SYNC_FLAG_INDEX,
-					DYNAMIC_SYNC_FLAG_ANSWERED,
-				);
-				Atomics.notify(flag, DYNAMIC_SYNC_FLAG_INDEX);
-			},
-		);
-		expect(outcomes).toEqual([
-			{
-				type: "outcome",
-				error: {
-					name: "DynamicWorkflowHostError",
-					message: MSG_HOST_WRONG_SYNC_REPLY,
-				},
-			},
-			{
-				type: "outcome",
-				error: {
-					name: "DynamicWorkflowHostError",
-					message: MSG_HOST_WRONG_SYNC_REPLY,
-				},
-			},
-		]);
-		expect(MSG_HOST_WRONG_SYNC_REPLY).toBe(
-			"Dynamic workflow host answered the wrong synchronous call.",
-		);
+	it.each([
+		["a reply for another call", { ...reply, id: 99 }],
+		["something that is not a reply", { type: "bogus" }],
+	])("rejects %s", (_name, answer) => {
+		expect(() =>
+			requestDynamicCallSync(
+				{ post: () => undefined, receiveReply: () => answer },
+				call,
+			),
+		).toThrow(MSG_HOST_WRONG_SYNC_REPLY);
 	});
 });

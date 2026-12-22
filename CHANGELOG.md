@@ -6,6 +6,21 @@ surfaces described in
 `WORKFLOW_CONTRACT_REVISION` is tracked independently in
 [docs/compatibility.md](docs/compatibility.md).
 
+## Unreleased
+
+### Security
+
+- Dynamic workflow source runs in its own process inside an operating-system
+  sandbox instead of a thread of the Pi process. Source could escape `node:vm`
+  and act with the user's full authority, already while a proposal was being
+  read and before anyone approved it.
+
+### Breaking
+
+- Dynamic workflows need `sandbox-exec` (macOS) or `bwrap` (Linux) and are
+  refused without it. The host API digest rotates, so earlier approvals no
+  longer apply. `DYNAMIC_VM_SYNC_WAIT_MS` is gone.
+
 ## 8.0.0
 
 Major release: models are routed, not named. Every builtin role that does not

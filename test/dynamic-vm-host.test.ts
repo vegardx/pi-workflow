@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { Worker } from "node:worker_threads";
 import { parse } from "@babel/parser";
 import { Type } from "typebox";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -16,17 +15,16 @@ import {
 import {
 	DYNAMIC_VM_BOOT_TIMEOUT_MS,
 	DYNAMIC_VM_COMPUTE_TIMEOUT_MS,
+	DYNAMIC_VM_RESOURCE_LIMITS,
 	MAX_DYNAMIC_RPC_MESSAGE_BYTES,
 } from "../src/dynamic/constants.js";
 import {
 	DYNAMIC_ABORT_ERROR_NAME,
 	DYNAMIC_BOOT_ERROR_NAME,
-	DYNAMIC_SYNC_WAIT_ARGV_PREFIX,
 	DynamicWorkflowExecutionError,
-	syncWaitMsFromArgv,
 } from "../src/dynamic/execution-error.js";
+import { spawnIsolatedProcess } from "../src/dynamic/isolated-process.js";
 import {
-	createDynamicSyncChannel,
 	type DynamicAwaitMessage,
 	type DynamicCallMessage,
 	type DynamicVmMessage,
@@ -83,7 +81,7 @@ const cwd = "/repo";
 const seed = "7".repeat(64);
 const epochMs = 1_700_000_000_000;
 const ROGUE_ENTRY = new URL(
-	"./fixtures/dynamic-rogue-worker.ts",
+	"./fixtures/dynamic-rogue-worker.mjs",
 	import.meta.url,
 );
 /**
@@ -819,17 +817,10 @@ describe("dynamic host failure mapping", () => {
 		expect(abortReasonOf(long.signal)).toHaveLength(4096);
 	});
 
-	it("reads the tests-only sync wait override from argv and resolves the worker entry", () => {
-		expect(syncWaitMsFromArgv([`${DYNAMIC_SYNC_WAIT_ARGV_PREFIX}200`])).toBe(
-			200,
-		);
+	it("always runs the compiled worker", () => {
 		expect(
-			syncWaitMsFromArgv(["node", `${DYNAMIC_SYNC_WAIT_ARGV_PREFIX}abc`]),
-		).toBeUndefined();
-		expect(syncWaitMsFromArgv([])).toBeUndefined();
-		const entry = resolveDynamicWorkerEntry();
-		expect(entry.entry.pathname.endsWith("/src/dynamic/worker.ts")).toBe(true);
-		expect(entry.execArgv).toEqual(["--import", "tsx"]);
+			resolveDynamicWorkerEntry().pathname.endsWith("/dist/dynamic/worker.js"),
+		).toBe(true);
 	});
 
 	it("keeps pi-subagent out of the worker's module graph", async () => {
@@ -932,7 +923,7 @@ function vmFor(
 	source: string,
 	options: {
 		readonly overrides?: DynamicVmBridgeOverrides;
-		readonly onBoot?: (info: { threadId: number }) => void;
+		readonly onBoot?: (info: { processId: number }) => void;
 		readonly onReady?: () => void;
 	} = {},
 ) {
@@ -965,7 +956,7 @@ describe("extractDynamicWorkflowManifest", () => {
 			source: sourceWith("return {};"),
 			supportHelpers: [],
 			overrides: BOOT_ALLOWANCE,
-			onBoot: (info) => threads.push(info.threadId),
+			onBoot: (info) => threads.push(info.processId),
 		});
 		expect(manifest.meta).toEqual({
 			name: "vm-host",
@@ -1075,7 +1066,7 @@ describe("createDynamicVm run", () => {
 		const fake = fakeContext();
 		const threads: number[] = [];
 		const vm = vmFor(runSource, {
-			onBoot: (info) => threads.push(info.threadId),
+			onBoot: (info) => threads.push(info.processId),
 		});
 		const value = (await vm.run(fake.context)) as Record<string, unknown>;
 		const [a, b, x, y, last, merged] = fake.created as TaskHandle<unknown>[];
@@ -1128,10 +1119,10 @@ describe("createDynamicVm run", () => {
 		// decides the `Math.random` stream.
 		const threads: number[] = [];
 		const first = (await vmFor(runSource, {
-			onBoot: (info) => threads.push(info.threadId),
+			onBoot: (info) => threads.push(info.processId),
 		}).run(fakeContext().context)) as Record<string, unknown>;
 		const second = (await vmFor(runSource, {
-			onBoot: (info) => threads.push(info.threadId),
+			onBoot: (info) => threads.push(info.processId),
 		}).run(fakeContext().context)) as Record<string, unknown>;
 		expect(second.rand).toEqual(first.rand);
 		expect(threads).toHaveLength(2);
@@ -1230,7 +1221,7 @@ describe("createDynamicVm run", () => {
 		const booted: number[] = [];
 		const aborted = await rejection(
 			vmFor(sourceWith("return {};"), {
-				onBoot: (info) => booted.push(info.threadId),
+				onBoot: (info) => booted.push(info.processId),
 			}).run(fakeContext({ signal: controller.signal }).context),
 		);
 		expect(aborted).toMatchObject({
@@ -1289,7 +1280,6 @@ describe("createDynamicVm watchdogs, memory, and abort", () => {
 						resourceLimits: {
 							maxOldGenerationSizeMb: 48,
 							maxYoungGenerationSizeMb: 8,
-							codeRangeSizeMb: 16,
 							stackSizeMb: 4,
 						},
 					},
@@ -1374,48 +1364,44 @@ describe("worker boot inbox", () => {
 				ctx.signal.addEventListener("abort", () => resolve(ctx.signal.reason.message)),
 			);
 			return { reason };`);
-		const channel = createDynamicSyncChannel();
-		const resolved = resolveDynamicWorkerEntry();
 		const data: DynamicWorkerData = {
 			mode: "run",
 			source,
 			sourceSha256: deriveDynamicSourceSha256(source),
 			filename: "dynamic:boot-inbox.workflow.ts",
 			supportHelpers: [],
-			syncBuffer: channel.syncBuffer,
-			syncPort: channel.workerPort,
 		};
-		const worker = new Worker(resolved.entry, {
-			workerData: data,
-			transferList: [channel.workerPort],
-			execArgv: [...resolved.execArgv],
-			stdout: true,
-			stderr: true,
-			env: {},
-		});
-		worker.stdout.resume();
-		worker.stderr.resume();
 		const received: DynamicVmMessage[] = [];
 		let exitCode: number | undefined;
+		let finish!: () => void;
+		let settle!: () => void;
 		const exited = new Promise<void>((resolve) => {
-			worker.on("exit", (code) => {
-				exitCode = code;
-				resolve();
-			});
+			finish = resolve;
 		});
 		const done = new Promise<void>((resolve) => {
-			worker.on("message", (message: DynamicVmMessage) => {
-				received.push(message);
-				if (until(message)) resolve();
-			});
+			settle = resolve;
 		});
-		for (const message of messages) worker.postMessage(message);
+		const worker = spawnIsolatedProcess({
+			entry: resolveDynamicWorkerEntry(),
+			limits: DYNAMIC_VM_RESOURCE_LIMITS,
+			onEvent(event) {
+				if (event.type === "message") {
+					const message = event.message as DynamicVmMessage;
+					received.push(message);
+					if (until(message)) settle();
+				} else {
+					if (event.type === "exit") exitCode = event.code;
+					finish();
+				}
+			},
+		});
+		worker.post({ type: "boot", data });
+		for (const message of messages) worker.post(message);
 		try {
 			await Promise.race([done, exited]);
 			if (options.awaitExit) await exited;
 		} finally {
 			await worker.terminate();
-			channel.hostPort.close();
 		}
 		await exited;
 		return { received, exitCode };
@@ -1442,8 +1428,8 @@ describe("worker boot inbox", () => {
 		).toMatchObject({ stage: "abort", message: MSG_EXECUTION_ABORTED });
 	}, 60_000);
 
-	it("delivers an abort queued during boot to the source instead of dropping it", async () => {
-		const { received } = await bootWorker(
+	it("honours an abort queued behind start instead of dropping it", async () => {
+		const { received, exitCode } = await bootWorker(
 			[
 				{
 					type: "start",
@@ -1456,12 +1442,15 @@ describe("worker boot inbox", () => {
 				{ type: "abort", reason: "Operator stop." },
 			],
 			(message) => message.type === "done" || message.type === "failed",
+			{ awaitExit: true },
 		);
-		expect(received.map((message) => message.type)).toEqual(["ready", "done"]);
-		expect(received[1]).toEqual({
-			type: "done",
-			result: { kind: "value", value: { reason: "Operator stop." } },
-		});
+		expect(received).toEqual([
+			{
+				type: "failed",
+				error: { name: DYNAMIC_ABORT_ERROR_NAME, message: "Operator stop." },
+			},
+		]);
+		expect(exitCode).toBe(0);
 	}, 60_000);
 });
 
@@ -1483,7 +1472,10 @@ describe("createDynamicVm protocol enforcement", () => {
 
 	it.each([
 		["invalid-message", MSG_VM_INVALID_MESSAGE],
+		["not-json", MSG_VM_INVALID_MESSAGE],
+		["prototype-key", MSG_VM_INVALID_MESSAGE],
 		["oversized", MSG_VM_MESSAGE_TOO_LARGE],
+		["endless-line", MSG_VM_MESSAGE_TOO_LARGE],
 		["non-contiguous", MSG_VM_REQUEST_IDS_NOT_CONTIGUOUS],
 		["before-ready", MSG_VM_INVALID_MESSAGE],
 		["double-ready", MSG_VM_INVALID_MESSAGE],
@@ -1512,7 +1504,7 @@ describe("createDynamicVm protocol enforcement", () => {
 		});
 		const crashed = await rejection(rogue("throw"));
 		expect(crashed).toMatchObject({ stage: "exit", message: MSG_VM_CRASHED });
-		expect((crashed.cause as Error).message).toBe("kaboom");
+		expect((crashed.cause as Error).message).toContain("kaboom");
 	});
 
 	it("reports silence through the compute and boot watchdogs", async () => {
@@ -1663,7 +1655,7 @@ export default defineWorkflow({
 					epochMs,
 					seed,
 					overrides: BOOT_ALLOWANCE,
-					onBoot: (info) => threads.push(info.threadId),
+					onBoot: (info) => threads.push(info.processId),
 				}).run(ctx as WorkflowContext<unknown>) as Promise<never>;
 			},
 		});

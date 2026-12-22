@@ -44,7 +44,7 @@ export const DYNAMIC_WORKFLOW_SOURCE = "proposal";
 /**
  * Creates the host side of one VM. Production code always uses
  * {@link createDynamicVm}; tests inject a fake so the bridge is exercised
- * without a worker thread.
+ * without a process.
  */
 export type DynamicVmFactory = (options: DynamicVmOptions) => DynamicVm;
 
@@ -64,7 +64,7 @@ export interface DynamicWorkflowDefinitionOptions {
 	/** Watchdogs from the service's `dynamic` option; limits are tests only. */
 	readonly overrides?: DynamicVmBridgeOverrides;
 	/** Tests: proves a fresh worker per drive. */
-	readonly onBoot?: (info: { readonly threadId: number }) => void;
+	readonly onBoot?: (info: { readonly processId: number }) => void;
 	/** Tests only: replaces the real worker host. */
 	readonly createVm?: DynamicVmFactory;
 }

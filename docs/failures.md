@@ -258,7 +258,7 @@ raw error text is never persisted.
 
 ## Dynamic workflow failure reasons
 
-A dynamic run's source executes in a worker-thread VM; the host maps every
+A dynamic run's source executes in a sandboxed process; the host maps every
 VM failure to a `DynamicWorkflowExecutionError` whose `stage` and `message`
 are fixed, and the static runtime appends `run-status-changed <status> ->
 failed` with that message as the reason (after cancelling open checkpoints,

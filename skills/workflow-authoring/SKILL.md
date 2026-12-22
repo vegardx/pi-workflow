@@ -1141,7 +1141,7 @@ wins over `<agentDir>/agents` or a trusted project's `.pi/agents`.
 ## Dynamic workflows
 
 A dynamic workflow is the same `defineWorkflow` source proposed as text and
-executed in a worker-thread VM after a human approved it. Author it exactly
+executed in a sandboxed process after a human approved it. Author it exactly
 like a static definition, then:
 
 1. `workflow_propose { source }` (1..262144 UTF-8 bytes) applies the import
@@ -1188,8 +1188,8 @@ How the source runs:
   `import()` rejects, and there is no `process`, `require`, `fetch`,
   `setTimeout`, `structuredClone`, or `TextEncoder`; assigning a new global
   throws "Cannot add property <name>, object is not extensible". The
-  worker-thread VM is a determinism and API boundary, not an OS security boundary, and dynamic source is admitted only because a human approved it
-  under Pi project trust.
+  source runs in its own process without files, network, or other programs, and
+  only after approval under Pi project trust.
 - Bounds: full TypeScript through `amaro` 1.2.0 (enums, namespaces,
   parameter properties, and `satisfies` work; `module Foo {}` is refused),
   256 MiB heap, 30 s of compute between host messages (barriers pause the

@@ -31,6 +31,7 @@ class BalancedShardSequencer extends BaseSequencer {
 
 export default defineConfig({
 	test: {
+		globalSetup: ["./test/setup/build.ts"],
 		testTimeout: 60_000,
 		hookTimeout: 60_000,
 		sequence: { sequencer: BalancedShardSequencer },

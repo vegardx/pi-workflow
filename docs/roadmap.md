@@ -190,9 +190,9 @@ Delivered (revision 18, dynamic-workflows half; runtime contract feature
 `dynamicWorkflows: true`, sharing the revision with the checkpoints half,
 whose generic decision record store holds the source approvals):
 
-- worker-thread VM and bounded RPC host API: one worker per drive, full
+- sandboxed process and bounded RPC host API: one process per drive, full
   TypeScript through the pinned `amaro` 1.2.0 transformer, synchronous
-  declarations over an `Atomics.wait` bridge, asynchronous barriers, message,
+  declarations over a blocking bridge, asynchronous barriers, message,
   size, compute, memory, and boot bounds, abort mirroring, and exact failure
   reasons;
 - shared TaskSpec materializer: the VM exposes `WorkflowContext` verbatim and
@@ -255,5 +255,5 @@ revision-18 persisted state, which is what makes this release a major.
 - unbounded recursive workflows;
 - arbitrary dynamic imports;
 - distributed or cross-machine workers;
-- worker-thread VM security-boundary claims;
+- `node:vm` security-boundary claims;
 - multiple public authoring frontends in the initial release.

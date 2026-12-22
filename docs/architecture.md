@@ -286,12 +286,13 @@ leases are released.
 ## Dynamic workflows
 
 Dynamic workflows are a later authoring frontend over the same materializer.
-Their code runs in a bounded worker-thread VM and calls host operations through
+Their code runs in a bounded sandboxed process and calls host operations through
 RPC. The host validates every requested task before committing it to the graph.
 
 Dynamic code receives no direct filesystem, environment, process, credential,
-network, module, store, extension, scheduler, or subagent object. The VM is a
-determinism and API boundary, not an OS security boundary.
+network, module, store, extension, scheduler, or subagent object. The VM inside
+the process is a determinism and API boundary; the security boundary is the
+operating-system sandbox around the process.
 
 Recovery persists the approved source and digest, starts a fresh VM, re-executes
 from entry, and replays matching effects through the same interpreter used for
