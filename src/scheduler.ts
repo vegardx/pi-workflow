@@ -345,6 +345,8 @@ export function createWorkflowSequentialScheduler(
 	const launcher =
 		options.launcher ?? createWorkflowTaskLauncher({ binding, journal });
 	const stopController = new AbortController();
+	/** Executions already recorded when this scheduler first drove the run. */
+	let inherited: ReadonlySet<string> | undefined;
 	const supportExecutor =
 		options.supportExecutor ??
 		(options.artifacts && options.supportTasks
@@ -1223,6 +1225,11 @@ export function createWorkflowSequentialScheduler(
 		return { state: "wait", taskId: selected.task.id, receipt: launch.receipt };
 	}
 
+	async function isInherited(taskId: WorkflowTaskId): Promise<boolean> {
+		const executionId = (await state()).tasks[taskId]?.currentExecutionId;
+		return executionId !== undefined && inherited?.has(executionId) === true;
+	}
+
 	async function settle(
 		taskId: WorkflowTaskId,
 		expected: RunReceipt,
@@ -1230,6 +1237,16 @@ export function createWorkflowSequentialScheduler(
 		let executionResult: Awaited<ReturnType<typeof binding.client.wait>>;
 		try {
 			executionResult = await binding.client.wait(expected.runId);
+			if (
+				executionResult.result.status === "cleanup-blocked" &&
+				(await isInherited(taskId))
+			) {
+				// A crash leaves a child blocked until someone checks that its VM
+				// is gone, which is all that stands between it and a resume. The
+				// child stays blocked when that cannot be proved.
+				await binding.client.reconcile(expected.runId);
+				executionResult = await binding.client.wait(expected.runId);
+			}
 		} catch (error) {
 			throw new WorkflowSchedulerError(
 				"observation",
@@ -1463,6 +1480,7 @@ export function createWorkflowSequentialScheduler(
 	}
 
 	async function drive(): Promise<WorkflowSchedulerOutcome> {
+		inherited ??= new Set(Object.keys((await state()).executions));
 		const prepared = await mutate(prepare);
 		if (prepared.state === "stopping") {
 			return stop("Resume persisted workflow stop intent.");

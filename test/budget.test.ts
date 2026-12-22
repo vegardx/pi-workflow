@@ -17,6 +17,7 @@ import {
 	budgetExceededReason,
 	reservedWorkflowUsage,
 	settledWorkflowUsage,
+	workflowUsage,
 } from "../src/budget.js";
 import type {
 	MaterializedAgentTask,
@@ -476,6 +477,87 @@ describe("settledWorkflowUsage", () => {
 			"Nested workflow usage evidence is incomplete.",
 		);
 	});
+
+	it.each([
+		["a person resumed it", "operator", "interrupted", true, undefined],
+		[
+			"a policy resumed it",
+			"policy",
+			"interrupted",
+			true,
+			"Workflow child usage evidence is incomplete.",
+		],
+		[
+			"the attempt failed instead",
+			"operator",
+			"failed",
+			true,
+			"Workflow child usage evidence is incomplete.",
+		],
+		[
+			"the resumed attempt is incomplete too",
+			"operator",
+			"interrupted",
+			false,
+			"Workflow child usage evidence is incomplete.",
+		],
+	] as const)(
+		"decides whether a cut-off attempt stops spending when %s",
+		(_name, origin, status, resumedComplete, reason) => {
+			const resumed = agentTask("resumed", 1, {
+				cost: 1,
+				totalTokens: 100,
+				cumulativeRuntimeMs: 1_000,
+			});
+			const execution = agentExecution(resumed, 1, {
+				settlements: [
+					{ cost: 0.01, totalTokens: 10, runtimeMs: 100, usageComplete: false },
+					{
+						cost: 0.02,
+						totalTokens: 20,
+						runtimeMs: 200,
+						usageComplete: resumedComplete,
+					},
+				],
+			});
+			const [prior] = execution.priorSettlements ?? [];
+			if (!prior) throw new Error("missing prior settlement");
+			const state = stateOf([
+				{
+					task: resumed,
+					status: "completed",
+					executions: [
+						{
+							...execution,
+							priorSettlements: [
+								{ ...prior, evidence: { ...prior.evidence, status } },
+							],
+							attempts: [
+								{
+									kind: "resume",
+									ordinal: 2,
+									origin,
+									previousAttemptId: "attempt_child1",
+									intentSequence: 103,
+									receiptSequence: 104,
+									subagentAttemptId: "attempt_child2",
+									status: "active",
+								},
+							],
+						} as TaskExecutionProjection,
+					],
+				},
+			]);
+			const settled = settledWorkflowUsage(state);
+			expect(settled.usageComplete).toBe(false);
+			expect(settled.cost).toBeCloseTo(0.03, 10);
+			expect(budgetExceededReason(settled, BUDGET)).toBe(reason);
+			expect(workflowUsage(state, { budget: BUDGET }).refusal).toBe(reason);
+			expect(budgetExceededReason(settled, { ...BUDGET, cost: 0.02 })).toBe(
+				reason ?? "Workflow cost budget was exceeded.",
+			);
+		},
+	);
 
 	it("marks usage incomplete when any prior attempt was incomplete", () => {
 		const retried = agentTask("retried", 1, {

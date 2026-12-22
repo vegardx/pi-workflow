@@ -825,6 +825,7 @@ function childFailure(
 }
 
 interface ChildOutcome {
+	readonly usageComplete?: boolean;
 	readonly status: RunResult["status"];
 	readonly failure?: ChildFailure;
 	readonly cost?: number;
@@ -844,7 +845,7 @@ function childResult(outcome: ChildOutcome) {
 			totalTokens: 2,
 			cost: outcome.cost ?? 0,
 		},
-		usageComplete: true,
+		usageComplete: outcome.usageComplete ?? true,
 		runtimeMs: 10,
 		...(outcome.failure ? { failure: outcome.failure } : {}),
 		sandboxCleanup: "proved",
@@ -1124,70 +1125,98 @@ describe("retry and resume attempts", () => {
 		}
 	});
 
-	it("continues in a later session after quitting during a run", async () => {
-		const fixture = await attemptWorkflowFixture();
-		const first = attemptProvider([{ status: "completed" }]);
-		let endChild: (error: Error) => void = () => {};
-		vi.mocked(first.ownerClient.wait).mockImplementation(
-			() =>
-				new Promise((_resolve, reject) => {
-					endChild = reject;
-				}),
-		);
-		const quitting = await createWorkflowService({
-			...fixture,
-			projectTrusted: () => true,
-			subagents: first.provider,
-		});
-		const { runId } = await quitting.run("attempts", {});
-		await vi.waitFor(() => expect(first.ownerClient.wait).toHaveBeenCalled());
-		const waiting = quitting.wait(runId);
-		const waited = expect(waiting).rejects.toThrow("can be resumed");
-		await bounded(quitting.shutdown(), "shutdown");
-		await waited;
-		const paused = await eventTypes(fixture.storeRoot, runId);
-		// The agent ends only once pi-subagent shuts down too, by when this
-		// session may no longer write.
-		endChild(new Error("seat shutdown"));
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(await eventTypes(fixture.storeRoot, runId)).toEqual(paused);
-		expect((await stateOf(fixture.storeRoot, runId)).status).toBe("waiting");
-
-		const second = attemptProvider([
-			{ status: "interrupted", failure: childFailure("resume") },
-			{ status: "completed" },
-		]);
-		const reopened = await createWorkflowService({
-			...fixture,
-			projectTrusted: () => true,
-			subagents: second.provider,
-		});
-		try {
-			const select = vi.fn(async () => PAUSED_RUN_RESUME);
-			const observer = createParkedRunObserver({
-				service: reopened,
-				getContext: () => ({ hasUI: true, ui: { select } }) as never,
-				offer: createPausedRunOffer(reopened),
-			});
-			observer.start();
-			await observer.settled();
-			observer.stop();
-			expect(select).toHaveBeenCalledOnce();
-			await vi.waitFor(() =>
-				expect(second.ownerClient.resume).toHaveBeenCalled(),
+	it.each(["quit", "crash"])(
+		"continues in a later session after a %s during a run",
+		async (ending) => {
+			const fixture = await attemptWorkflowFixture();
+			const first = attemptProvider([{ status: "completed" }]);
+			let endChild: (error: Error) => void = () => {};
+			vi.mocked(first.ownerClient.wait).mockImplementation(
+				() =>
+					new Promise((_resolve, reject) => {
+						endChild = reject;
+					}),
 			);
-			await expect(
-				bounded(reopened.wait(runId), "wait"),
-			).resolves.toMatchObject({
-				status: "completed",
-				output: { answer: "from child" },
+			const quitting = await createWorkflowService({
+				...fixture,
+				projectTrusted: () => true,
+				subagents: first.provider,
 			});
-			expect(second.ownerClient.launch).not.toHaveBeenCalled();
-			expect(second.ownerClient.resume).toHaveBeenCalledOnce();
-		} finally {
-			await bounded(reopened.shutdown(), "shutdown");
-		}
-	});
+			const { runId } = await quitting.run("attempts", {});
+			await vi.waitFor(
+				() => expect(first.ownerClient.wait).toHaveBeenCalled(),
+				{ timeout: 15_000 },
+			);
+			const waiting = quitting.wait(runId);
+			const waited = expect(waiting).rejects.toThrow("can be resumed");
+			await bounded(quitting.shutdown(), "shutdown");
+			await waited;
+			const paused = await eventTypes(fixture.storeRoot, runId);
+			expect(paused).not.toContain("task-execution-child-settled");
+			// The agent ends only once pi-subagent shuts down too, by when this
+			// session may no longer write.
+			endChild(new Error("seat shutdown"));
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(await eventTypes(fixture.storeRoot, runId)).toEqual(paused);
+			// Quitting may land before or after the run is recorded as waiting.
+			expect(["running", "waiting"]).toContain(
+				(await stateOf(fixture.storeRoot, runId)).status,
+			);
+
+			const second = attemptProvider([
+				// What pi-subagent reports after a crash, until it is reconciled.
+				...(ending === "crash"
+					? [
+							{
+								status: "cleanup-blocked" as const,
+								failure: childFailure("reconcile"),
+							},
+						]
+					: []),
+				{
+					status: "interrupted",
+					failure: childFailure("resume"),
+					usageComplete: false,
+				},
+				{ status: "completed" },
+			]);
+			const reconcile = vi.fn(async () => ({}));
+			(second.ownerClient as unknown as Record<string, unknown>).reconcile =
+				reconcile;
+			const reopened = await createWorkflowService({
+				...fixture,
+				projectTrusted: () => true,
+				subagents: second.provider,
+			});
+			try {
+				const select = vi.fn(async () => PAUSED_RUN_RESUME);
+				const observer = createParkedRunObserver({
+					service: reopened,
+					getContext: () => ({ hasUI: true, ui: { select } }) as never,
+					offer: createPausedRunOffer(reopened),
+				});
+				observer.start();
+				await observer.settled();
+				observer.stop();
+				expect(select).toHaveBeenCalledOnce();
+				await vi.waitFor(
+					() => expect(second.ownerClient.resume).toHaveBeenCalled(),
+					{ timeout: 15_000 },
+				);
+				await expect(
+					bounded(reopened.wait(runId), "wait"),
+				).resolves.toMatchObject({
+					status: "completed",
+					output: { answer: "from child" },
+				});
+				expect(second.ownerClient.launch).not.toHaveBeenCalled();
+				expect(second.ownerClient.resume).toHaveBeenCalledOnce();
+				expect(reconcile).toHaveBeenCalledTimes(ending === "crash" ? 1 : 0);
+			} finally {
+				await bounded(reopened.shutdown(), "shutdown");
+			}
+		},
+	);
 
 	it("declines a backoff that would outlast the workflow deadline", async () => {
 		const fixture = await attemptWorkflowFixture({

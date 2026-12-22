@@ -3646,6 +3646,7 @@ describe("task execution attempts", () => {
 				attemptUsage.totalTokens + completedEvidence().usage.totalTokens,
 			runtimeMs: 500 + completedEvidence().runtimeMs,
 			usageComplete: true,
+			gapsResumed: true,
 		});
 		expect(state.tasks[setup.taskId]?.status).toBe("completed");
 	});

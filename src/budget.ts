@@ -7,7 +7,9 @@ export interface WorkflowSettledUsage {
 	readonly totalTokens: number;
 	readonly childRuntimeMs: number;
 	readonly usageComplete: boolean;
-	/** Fixed string naming the first incomplete evidence; present iff `usageComplete` is false. */
+	/** Every gap is an interruption a person resumed, so spending may go on. */
+	readonly gapsResumed?: boolean;
+	/** Fixed string naming the first incomplete evidence that stops spending. */
 	readonly incompleteReason?: string;
 }
 
@@ -69,8 +71,8 @@ export function workflowUsage(
 		}
 		if (execution.settlement) {
 			const usage = settledAgentUsage(execution);
-			if (!usage.usageComplete) {
-				usageComplete = false;
+			usageComplete &&= usage.usageComplete;
+			if (!usage.gapsResumed) {
 				incompleteReason ??= "Workflow child usage evidence is incomplete.";
 				problem("Workflow child usage evidence is incomplete.");
 			}
@@ -140,6 +142,9 @@ export function workflowUsage(
 			totalTokens: settledTotalTokens,
 			childRuntimeMs: settledChildRuntimeMs,
 			usageComplete,
+			...(!usageComplete && incompleteReason === undefined
+				? { gapsResumed: true }
+				: {}),
 			...(incompleteReason === undefined ? {} : { incompleteReason }),
 		}),
 		reserved: Object.freeze({
@@ -170,14 +175,14 @@ export function reservedWorkflowUsage(
 }
 
 /**
- * The fixed scheduler string for settled usage that is incomplete or exceeds
+ * The fixed scheduler string for settled usage that stops spending or exceeds
  * the effective budget; undefined when settled usage fits.
  */
 export function budgetExceededReason(
 	settled: WorkflowSettledUsage,
 	budget: WorkflowBudget,
 ): string | undefined {
-	if (!settled.usageComplete) {
+	if (!settled.usageComplete && !settled.gapsResumed) {
 		return (
 			settled.incompleteReason ?? "Workflow child usage evidence is incomplete."
 		);
