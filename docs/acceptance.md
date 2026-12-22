@@ -836,8 +836,8 @@ Dynamic acceptance (contract revision 20, `dynamicWorkflows: true`) must prove:
 - `exportName` validation ("Support task export name is invalid.") and the
   duplicate export refusal fire at service construction, and `supportHelpers`
   holds exactly the registrations with an `exportName`;
-- documentation does not claim the worker-thread VM is an OS security
-  boundary.
+- source that escapes `node:vm` cannot read, write, connect, start a program, or
+  signal the host, and documentation does not claim `node:vm` prevents that.
 
 ## Product and distribution
 

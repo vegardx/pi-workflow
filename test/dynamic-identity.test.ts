@@ -70,7 +70,7 @@ import { installedDynamicTransformerVersion } from "../src/dynamic/transformer-i
  * `f1d97712926f713ca0add9dac5f690b34764e1223f3c3c31cd6373421b3c3e87`.
  */
 const HOST_API_SHA256 =
-	"1afe5945d5f298d014a0fade53f6678fa5f5c8cb59a5debe35f26683c6ab2966";
+	"9b01d4f76101d7e02b5dd8c1c67bfe168bb545980c0d99e4f03cf7ebf56cf6e1";
 
 /** `deriveDynamicImportPolicySha256([])`: builtin modules only. */
 const IMPORT_POLICY_EMPTY_SHA256 =

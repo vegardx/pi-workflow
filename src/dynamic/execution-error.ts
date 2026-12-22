@@ -51,19 +51,3 @@ export const DYNAMIC_BOOT_ERROR_NAME = "DynamicBootError";
  * stage "abort" only when it did abort, so source code cannot spoof the stage.
  */
 export const DYNAMIC_ABORT_ERROR_NAME = "DynamicAbortError";
-
-/** Tests-only worker argv flag carrying `overrides.syncWaitMs` (spec 8). */
-export const DYNAMIC_SYNC_WAIT_ARGV_PREFIX =
-	"--pi-workflow-dynamic-sync-wait-ms=";
-
-/** Reads the tests-only sync-wait override from a worker's argv, if any. */
-export function syncWaitMsFromArgv(
-	argv: readonly string[],
-): number | undefined {
-	for (const argument of argv) {
-		if (!argument.startsWith(DYNAMIC_SYNC_WAIT_ARGV_PREFIX)) continue;
-		const value = Number(argument.slice(DYNAMIC_SYNC_WAIT_ARGV_PREFIX.length));
-		if (Number.isInteger(value) && value > 0) return value;
-	}
-	return undefined;
-}

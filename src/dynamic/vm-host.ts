@@ -1,4 +1,3 @@
-import { type ResourceLimits, Worker } from "node:worker_threads";
 import { Value } from "typebox/value";
 import type { TaskKey } from "../contracts.js";
 import type {
@@ -27,17 +26,22 @@ import type {
 import {
 	DYNAMIC_ABORT_ERROR_NAME,
 	DYNAMIC_BOOT_ERROR_NAME,
-	DYNAMIC_SYNC_WAIT_ARGV_PREFIX,
 	DynamicWorkflowExecutionError,
 } from "./execution-error.js";
 import {
-	answerDynamicCallSync,
+	DynamicIsolationUnavailableError,
+	type DynamicProcessLimits,
+	type IsolatedProcess,
+	type IsolatedProcessEvent,
+	spawnIsolatedProcess,
+} from "./isolated-process.js";
+import {
 	boundDynamicReply,
 	checkDynamicCallArgs,
-	createDynamicSyncChannel,
 	createDynamicVmMessageGuard,
 	DynamicArtifactHandleRefSchema,
 	type DynamicAwaitMessage,
+	type DynamicBootMessage,
 	type DynamicCallMessage,
 	type DynamicDoneResult,
 	type DynamicHostMessage,
@@ -54,6 +58,7 @@ import {
 	MSG_STOP_REQUESTED,
 	MSG_UNKNOWN_TASK_HANDLE,
 	MSG_VM_INVALID_MESSAGE,
+	MSG_VM_MESSAGE_TOO_LARGE,
 	toDynamicTaskHandleRef,
 	toDynamicVmError,
 	WorkflowDynamicProtocolError,
@@ -68,7 +73,6 @@ import { deriveDynamicSourceSha256 } from "./source.js";
  */
 
 const MAX_FAILURE_REASON_CHARS = 4096;
-const OUT_OF_MEMORY_CODE = "ERR_WORKER_OUT_OF_MEMORY";
 
 /** Manifest-mode `start` values (spec 7.4). */
 export const DYNAMIC_MANIFEST_RUN_ID = "workflow_manifest";
@@ -429,32 +433,24 @@ export function createDynamicHostDispatcher(
 
 /**
  * `bootTimeoutMs` and `computeTimeoutMs` are set from the service's `dynamic`
- * option; `resourceLimits`, `syncWaitMs`, and `workerEntry` are tests only and
+ * option; `resourceLimits` and `workerEntry` are tests only and
  * never set by the service (spec 8).
  */
 export interface DynamicVmBridgeOverrides {
-	readonly resourceLimits?: ResourceLimits;
+	readonly resourceLimits?: DynamicProcessLimits;
 	/** Boot watchdog for manifest extraction and every run drive. */
 	readonly bootTimeoutMs?: number;
 	readonly computeTimeoutMs?: number;
-	readonly syncWaitMs?: number;
 	/** Alternative worker entry (protocol tests boot a rogue worker). */
 	readonly workerEntry?: URL;
 }
 
-/** Worker entry resolution (spec 7.1): source checkouts run `worker.ts` under tsx. */
-export function resolveDynamicWorkerEntry(): {
-	readonly entry: URL;
-	readonly execArgv: readonly string[];
-} {
-	const compiled = new URL("./worker.js", import.meta.url);
-	if (import.meta.url.endsWith(".ts") || compiled.pathname.endsWith(".ts")) {
-		return {
-			entry: new URL("./worker.ts", import.meta.url),
-			execArgv: ["--import", "tsx"],
-		};
-	}
-	return { entry: compiled, execArgv: [] };
+/**
+ * Worker entry resolution (spec 7.1). Always the compiled worker: a source
+ * checkout must be built, because no transpiler runs inside the sandbox.
+ */
+export function resolveDynamicWorkerEntry(): URL {
+	return new URL("../../dist/dynamic/worker.js", import.meta.url);
 }
 
 interface SpawnOptions {
@@ -465,47 +461,24 @@ interface SpawnOptions {
 	readonly overrides: DynamicVmBridgeOverrides | undefined;
 }
 
-function spawnDynamicWorker(options: SpawnOptions): {
-	readonly worker: Worker;
-	readonly channel: ReturnType<typeof createDynamicSyncChannel>;
-} {
-	const channel = createDynamicSyncChannel();
-	const resolved = resolveDynamicWorkerEntry();
-	const entry = options.overrides?.workerEntry ?? resolved.entry;
-	const execArgv = entry.pathname.endsWith(".ts")
-		? ["--import", "tsx"]
-		: resolved.execArgv;
+function spawnDynamicWorker(
+	options: SpawnOptions,
+	onEvent: (event: IsolatedProcessEvent) => void,
+): IsolatedProcess {
 	const data: DynamicWorkerData = {
 		mode: options.mode,
 		source: options.source,
 		sourceSha256: options.sourceSha256,
 		filename: `dynamic:${options.sourceSha256}.workflow.ts`,
 		supportHelpers: options.supportHelpers.map((helper) => ({ ...helper })),
-		syncBuffer: channel.syncBuffer,
-		syncPort: channel.workerPort,
 	};
-	const syncWaitMs = options.overrides?.syncWaitMs;
-	const worker = new Worker(entry, {
-		workerData: data,
-		transferList: [channel.workerPort],
-		resourceLimits: {
-			...(options.overrides?.resourceLimits ?? DYNAMIC_VM_RESOURCE_LIMITS),
-		},
-		stdout: true,
-		stderr: true,
-		env: {},
-		execArgv: [...execArgv],
-		...(syncWaitMs === undefined
-			? {}
-			: { argv: [`${DYNAMIC_SYNC_WAIT_ARGV_PREFIX}${syncWaitMs}`] }),
-		name: `pi-workflow-dynamic:${options.sourceSha256.slice(0, 12)}`,
+	const worker = spawnIsolatedProcess({
+		entry: options.overrides?.workerEntry ?? resolveDynamicWorkerEntry(),
+		limits: options.overrides?.resourceLimits ?? DYNAMIC_VM_RESOURCE_LIMITS,
+		onEvent,
 	});
-	// Captured output is drained and discarded: VM output never reaches the
-	// Pi terminal (spec 7.2).
-	worker.stdout.resume();
-	worker.stderr.resume();
-	channel.hostPort.unref();
-	return { worker, channel };
+	worker.post({ type: "boot", data } satisfies DynamicBootMessage);
+	return worker;
 }
 
 interface DriveOptions extends SpawnOptions {
@@ -517,7 +490,9 @@ interface DriveOptions extends SpawnOptions {
 		readonly context: WorkflowContext<unknown>;
 		readonly dispatcher: DynamicHostDispatcher;
 	};
-	readonly onBoot?: ((info: { readonly threadId: number }) => void) | undefined;
+	readonly onBoot?:
+		| ((info: { readonly processId: number }) => void)
+		| undefined;
 	readonly onReady?: ((manifest: DynamicWorkflowManifest) => void) | undefined;
 }
 
@@ -542,7 +517,21 @@ function driveDynamicWorker<T>(options: DriveOptions): Drive<T> {
 		rejectDrive = reject;
 	});
 
-	const { worker, channel } = spawnDynamicWorker(options);
+	let worker: IsolatedProcess;
+	try {
+		worker = spawnDynamicWorker(options, onEvent);
+	} catch (error) {
+		const message =
+			error instanceof DynamicIsolationUnavailableError
+				? error.message
+				: MSG_VM_CRASHED;
+		return {
+			settled: Promise.reject(
+				new DynamicWorkflowExecutionError("boot", message, { cause: error }),
+			),
+			terminate: async () => undefined,
+		};
+	}
 	const signal = options.session?.context.signal;
 
 	function clearTimers(): void {
@@ -573,11 +562,7 @@ function driveDynamicWorker<T>(options: DriveOptions): Drive<T> {
 			clearTimers();
 			settled = true;
 			signal?.removeEventListener("abort", onAbort);
-			try {
-				await worker.terminate();
-			} finally {
-				channel.hostPort.close();
-			}
+			await worker.terminate();
 		})();
 		return terminating;
 	}
@@ -625,7 +610,7 @@ function driveDynamicWorker<T>(options: DriveOptions): Drive<T> {
 
 	function post(message: DynamicHostMessage): void {
 		if (settled) return;
-		worker.postMessage(message);
+		worker.post(message);
 	}
 
 	const guard = createDynamicVmMessageGuard();
@@ -676,7 +661,7 @@ function driveDynamicWorker<T>(options: DriveOptions): Drive<T> {
 				const session = options.session as NonNullable<DriveOptions["session"]>;
 				// R1: answered synchronously inside the handler, no awaits.
 				const reply = session.dispatcher.call(message);
-				answerDynamicCallSync(channel, reply);
+				worker.answer(reply);
 				guard.answered(message.id);
 				armCompute();
 				return;
@@ -719,32 +704,49 @@ function driveDynamicWorker<T>(options: DriveOptions): Drive<T> {
 		}
 	}
 
-	worker.on("message", onMessage);
-	worker.on("messageerror", () =>
-		fail(new DynamicWorkflowExecutionError("protocol", MSG_VM_INVALID_MESSAGE)),
-	);
-	worker.on("error", (error: Error & { code?: unknown }) => {
-		if (error.code === OUT_OF_MEMORY_CODE) {
-			fail(
-				new DynamicWorkflowExecutionError("memory", MSG_VM_OUT_OF_MEMORY, {
-					cause: error,
-				}),
-			);
-			return;
+	function onEvent(event: IsolatedProcessEvent): void {
+		switch (event.type) {
+			case "message":
+				onMessage(event.message);
+				return;
+			case "invalid":
+				fail(
+					new DynamicWorkflowExecutionError("protocol", MSG_VM_INVALID_MESSAGE),
+				);
+				return;
+			case "oversized":
+				fail(
+					new DynamicWorkflowExecutionError(
+						"protocol",
+						MSG_VM_MESSAGE_TOO_LARGE,
+					),
+				);
+				return;
+			case "memory":
+				fail(
+					new DynamicWorkflowExecutionError("memory", MSG_VM_OUT_OF_MEMORY, {
+						cause: event.cause,
+					}),
+				);
+				return;
+			case "crash":
+				fail(
+					new DynamicWorkflowExecutionError("exit", MSG_VM_CRASHED, {
+						cause: event.cause,
+					}),
+				);
+				return;
+			case "exit":
+				fail(
+					new DynamicWorkflowExecutionError(
+						"exit",
+						unexpectedExitMessage(event.code),
+					),
+				);
 		}
-		fail(
-			new DynamicWorkflowExecutionError("exit", MSG_VM_CRASHED, {
-				cause: error,
-			}),
-		);
-	});
-	worker.on("exit", (code) => {
-		fail(
-			new DynamicWorkflowExecutionError("exit", unexpectedExitMessage(code)),
-		);
-	});
+	}
 
-	options.onBoot?.({ threadId: worker.threadId });
+	options.onBoot?.({ processId: worker.processId });
 	post(options.start);
 
 	return { settled: drive, terminate };
@@ -788,7 +790,7 @@ export interface DynamicVmOptions {
 	readonly seed: string;
 	readonly overrides?: DynamicVmBridgeOverrides;
 	/** Called once the worker exists (tests: a fresh worker per drive). */
-	readonly onBoot?: (info: { readonly threadId: number }) => void;
+	readonly onBoot?: (info: { readonly processId: number }) => void;
 	/**
 	 * Called on `ready` with the VM's manifest; throwing fails the run with the
 	 * thrown error (the definition bridge raises `MSG_MANIFEST_CHANGED` here).
@@ -882,7 +884,7 @@ export interface ExtractDynamicWorkflowManifestOptions {
 	/** Defaults to the SHA-256 of the UTF-8 source bytes. */
 	readonly sourceSha256?: string;
 	readonly overrides?: DynamicVmBridgeOverrides;
-	readonly onBoot?: (info: { readonly threadId: number }) => void;
+	readonly onBoot?: (info: { readonly processId: number }) => void;
 }
 
 /**

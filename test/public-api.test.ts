@@ -247,7 +247,7 @@ describe("public API export lists", () => {
 		const actual = exportNames(runtime);
 		expect(diff(actual, pinned)).toEqual({ added: [], removed: [] });
 		expect(actual).toEqual(pinned);
-		expect(pinned).toHaveLength(138);
+		expect(pinned).toHaveLength(137);
 	});
 
 	it("exports every name from exactly one entry point", async () => {

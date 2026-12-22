@@ -740,7 +740,7 @@ different from the approval's ("Dynamic workflow import policy changed since
 approval."); a copied manifest or proposal identity that disagrees with the
 approval or record ("Dynamic workflow manifest changed since approval."); and
 a different project directory ("Workflow definition, source, or project
-identity changed."). Steps 5 through 7 then boot a fresh worker-thread VM for
+identity changed."). Steps 5 through 7 then boot a fresh sandboxed process for
 this drive: the source is transformed and re-executed from entry, its
 synchronous declarations are matched against the journaled prefix by the
 same static runtime, and completed results replay through the asynchronous

@@ -44,9 +44,11 @@
 | Support constructor registry | Trusted embedder composition; authoritative for implementation identity, never persisted, resolved again on every restart |
 | Linked child workflow run | Trusted static workflow of the same provenance class as its parent; a separate durable run with its own journal, lease, store, and owner binding, bounded by the parent's reservation and deadline |
 
-A JavaScript or TypeScript worker-thread VM is not an OS security boundary.
-Dynamic safety comes from withholding direct capabilities and validating every
-host operation. Static workflows and support implementations execute with
+`node:vm` is not a security boundary: assume dynamic source escapes it. It then
+finds a process that the operating system keeps from the network, other
+processes, every write, and every file except the runtime's own code. That holds
+already while a proposal's manifest is extracted, before anyone approved it.
+What remains is the RPC channel, where the host validates every operation. Static workflows and support implementations execute with
 extension-process authority and must be trusted by source.
 
 The support purity contract (deterministic for identical parameters and inputs,

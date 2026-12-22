@@ -1,9 +1,4 @@
 import {
-	MessageChannel,
-	type MessagePort,
-	receiveMessageOnPort,
-} from "node:worker_threads";
-import {
 	type Static,
 	type TLiteral,
 	type TSchema,
@@ -29,7 +24,6 @@ import {
 	DYNAMIC_ASYNC_METHODS,
 	DYNAMIC_RPC_MESSAGE_TYPES,
 	DYNAMIC_SYNC_METHODS,
-	DYNAMIC_VM_SYNC_WAIT_MS,
 	MAX_DYNAMIC_HANDLE_REFS,
 	MAX_DYNAMIC_RPC_ARGS,
 	MAX_DYNAMIC_RPC_MESSAGE_BYTES,
@@ -269,10 +263,7 @@ export function checkDynamicCallArgs(
 	return Value.Check(DYNAMIC_SYNC_CALL_ARGS_SCHEMAS[method], args);
 }
 
-/**
- * The non-transferable half of `workerData` (spec 7.2); `syncBuffer` and
- * `syncPort` are checked structurally by {@link isDynamicWorkerData}.
- */
+/** What the host sends the worker before `start` (spec 7.2). */
 export const DynamicWorkerDataSchema = Type.Object(
 	{
 		mode: Type.Union([Type.Literal("manifest"), Type.Literal("run")]),
@@ -283,25 +274,13 @@ export const DynamicWorkerDataSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-export type DynamicWorkerData = Static<typeof DynamicWorkerDataSchema> & {
-	readonly syncBuffer: SharedArrayBuffer;
-	readonly syncPort: MessagePort;
-};
+export type DynamicWorkerData = Static<typeof DynamicWorkerDataSchema>;
 
-export function isDynamicWorkerData(
-	value: unknown,
-): value is DynamicWorkerData {
-	if (typeof value !== "object" || value === null) return false;
-	const { syncBuffer, syncPort, ...rest } = value as Record<string, unknown>;
-	return (
-		syncBuffer instanceof SharedArrayBuffer &&
-		syncBuffer.byteLength === DYNAMIC_SYNC_BUFFER_BYTES &&
-		typeof syncPort === "object" &&
-		syncPort !== null &&
-		typeof (syncPort as MessagePort).postMessage === "function" &&
-		Value.Check(DynamicWorkerDataSchema, rest)
-	);
-}
+export const DynamicBootMessageSchema = Type.Object(
+	{ type: Type.Literal("boot"), data: DynamicWorkerDataSchema },
+	{ additionalProperties: false },
+);
+export type DynamicBootMessage = Static<typeof DynamicBootMessageSchema>;
 
 /*
  * Exact messages. Host-side protocol violations are fatal to the drive
@@ -340,10 +319,6 @@ export const MSG_REQUEST_CONTAINS_FUNCTION =
 export const MSG_BARRIER_TARGET_NOT_HANDLE =
 	"Workflow barrier target is not a task handle.";
 export const MSG_STOP_REQUESTED = "Workflow stop requested.";
-
-export function hostSyncTimeoutMessage(waitMs: number): string {
-	return `Dynamic workflow host did not answer a synchronous declaration within ${waitMs} ms.`;
-}
 
 export type DynamicProtocolViolation =
 	| "invalid-message"
@@ -545,81 +520,30 @@ export function createDynamicVmMessageGuard(): DynamicVmMessageGuard {
 }
 
 /*
- * Synchronous bridge (spec 6.1). Layout: `syncBuffer` is a 4-byte
- * SharedArrayBuffer viewed as one Int32 flag; 0 = call pending, 1 = answered.
- * Deadlock rule: (R1) the host answers a `call` synchronously inside its
- * message handler; (R2) the VM has at most one outstanding `call` and blocks
- * until answered; (R3) the host never sends a message that needs a VM reply;
- * (R4) `await` requests are answered on the main channel and awaited as
- * promises; (R5) the wait timeout is a fail-safe for a hung host only.
+ * Synchronous bridge (spec 6.1). Deadlock rule: (R1) the host answers a `call`
+ * synchronously inside its message handler; (R2) the VM has at most one
+ * outstanding `call` and blocks until answered; (R3) the host never sends a
+ * message that needs a VM reply; (R4) `await` requests are answered on the
+ * asynchronous channel and awaited as promises; (R5) a host that goes away
+ * closes the channel, which ends the blocked process.
  */
 
-export const DYNAMIC_SYNC_BUFFER_BYTES = 4;
-export const DYNAMIC_SYNC_FLAG_INDEX = 0;
-export const DYNAMIC_SYNC_FLAG_PENDING = 0;
-export const DYNAMIC_SYNC_FLAG_ANSWERED = 1;
-
-export interface DynamicSyncChannel {
-	readonly syncBuffer: SharedArrayBuffer;
-	/** Host end; `answerDynamicCallSync` posts replies here. */
-	readonly hostPort: MessagePort;
-	/** Transferred to the worker as `workerData.syncPort`. */
-	readonly workerPort: MessagePort;
+export interface DynamicSyncTransport {
+	post(message: DynamicVmMessage): void;
+	/** Blocks until the host's next synchronous reply. */
+	receiveReply(): unknown;
 }
 
-export function createDynamicSyncChannel(): DynamicSyncChannel {
-	const { port1, port2 } = new MessageChannel();
-	return Object.freeze({
-		syncBuffer: new SharedArrayBuffer(DYNAMIC_SYNC_BUFFER_BYTES),
-		hostPort: port1,
-		workerPort: port2,
-	});
-}
-
-/** Host: post the reply, then flip the flag and wake the blocked VM. */
-export function answerDynamicCallSync(
-	channel: Pick<DynamicSyncChannel, "syncBuffer" | "hostPort">,
-	reply: DynamicReplyMessage,
-): void {
-	const flag = new Int32Array(channel.syncBuffer);
-	channel.hostPort.postMessage(reply);
-	Atomics.store(flag, DYNAMIC_SYNC_FLAG_INDEX, DYNAMIC_SYNC_FLAG_ANSWERED);
-	Atomics.notify(flag, DYNAMIC_SYNC_FLAG_INDEX);
-}
-
-export interface DynamicSyncRequestOptions {
-	readonly syncBuffer: SharedArrayBuffer;
-	readonly syncPort: MessagePort;
-	/** Posts on the main channel (`parentPort.postMessage`). */
-	readonly post: (message: DynamicCallMessage) => void;
-	readonly message: DynamicCallMessage;
-	readonly waitMs?: number;
-}
-
-/**
- * VM: post the `call`, block until the host flips the flag, then read the
- * reply from the synchronous port without touching the event loop.
- */
+/** VM: post the `call`, block until the host answers, and check the reply. */
 export function requestDynamicCallSync(
-	options: DynamicSyncRequestOptions,
+	transport: DynamicSyncTransport,
+	message: DynamicCallMessage,
 ): DynamicReplyMessage {
-	const flag = new Int32Array(options.syncBuffer);
-	const waitMs = options.waitMs ?? DYNAMIC_VM_SYNC_WAIT_MS;
-	Atomics.store(flag, DYNAMIC_SYNC_FLAG_INDEX, DYNAMIC_SYNC_FLAG_PENDING);
-	options.post(options.message);
-	const outcome = Atomics.wait(
-		flag,
-		DYNAMIC_SYNC_FLAG_INDEX,
-		DYNAMIC_SYNC_FLAG_PENDING,
-		waitMs,
-	);
-	if (outcome === "timed-out") {
-		throw new DynamicWorkflowHostError(hostSyncTimeoutMessage(waitMs));
-	}
-	const reply: unknown = receiveMessageOnPort(options.syncPort)?.message;
+	transport.post(message);
+	const reply = transport.receiveReply();
 	if (
 		!Value.Check(DynamicReplyMessageSchema, reply) ||
-		reply.id !== options.message.id
+		reply.id !== message.id
 	) {
 		throw new DynamicWorkflowHostError(MSG_HOST_WRONG_SYNC_REPLY);
 	}

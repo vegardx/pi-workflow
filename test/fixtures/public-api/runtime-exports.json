@@ -9,7 +9,6 @@
 	"DYNAMIC_VM_ABORT_GRACE_MS",
 	"DYNAMIC_VM_CODE_GENERATION",
 	"DYNAMIC_VM_RESOURCE_LIMITS",
-	"DYNAMIC_VM_SYNC_WAIT_MS",
 	"DynamicWorkflowExecutionError",
 	"InvalidWorkflowRunTransitionError",
 	"InvalidWorkflowTaskTransitionError",

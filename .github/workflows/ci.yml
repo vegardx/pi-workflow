@@ -85,6 +85,11 @@ jobs:
         working-directory: pi-subagent
       - run: npm ci
         working-directory: pi-workflow
+      # Dynamic workflows run only inside an OS sandbox. Ubuntu's AppArmor
+      # policy keeps bubblewrap from creating the namespaces it needs.
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # Project-scoped tests load @vegardx/pi-workflow through the package
       # self-reference, which resolves to dist/, so the build must be current.
       - run: npm run build

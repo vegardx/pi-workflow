@@ -18,7 +18,8 @@ workflow state while delegating all physical agent execution to pi-subagent.
 - A workflow run, task, and subagent run/attempt are distinct identities.
 - Separate order dependencies from data dependencies.
 - Static project workflows are trusted code and require Pi project trust.
-- Dynamic workflow VMs are determinism boundaries, not security boundaries.
+- `node:vm` is a determinism boundary, not a security boundary. Dynamic source
+  runs only inside the process sandbox of `src/dynamic/isolated-process.ts`.
 - Persist intent before external side effects; recovery fails closed.
 - Explicit worktree/sandbox requirements cannot degrade to shared execution.
 - Use schema tools for control-plane output; do not parse JSON from prose.

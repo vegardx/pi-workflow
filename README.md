@@ -8,7 +8,7 @@ deterministic support-task execution, bounded nested static workflows executed
 as linked child runs, declarative required and advisory finalizers
 (`ctx.finalize`), human checkpoints with immutable decisions
 (`ctx.checkpoint`), dynamic workflows (proposed TypeScript source that runs
-in a worker-thread VM against the same runtime only after a human has
+in a sandboxed process against the same runtime only after a human has
 approved its exact digest), and an operator surface (`/workflow`, the
 `pi-workflow` widget, the `alt+w` inspector, and the
 `workflow_retry`/`workflow_resume` tools) that projects the service's read
@@ -28,7 +28,7 @@ for handoff export remains unavailable.
 Provide one reusable workflow engine with:
 
 - trusted static TypeScript workflow authoring and a human-approved dynamic
-  frontend that runs the same authoring surface in a worker-thread VM;
+  frontend that runs the same authoring surface in a sandboxed process;
 - typed task/artifact handles that materialize a declarative durable graph;
 - stable tasks, explicit order/data dependencies, parallelism, pipelines,
   bounded fan-out/fan-in, and bounded nested workflows;
@@ -45,7 +45,7 @@ Provide one reusable workflow engine with:
 ```text
 TypeScript effects
   (trusted static source in-process; approved dynamic source in a
-   worker-thread VM, declarations crossing a bounded RPC bridge)
+   sandboxed process, declarations crossing a bounded RPC bridge)
       ↓
 validated TaskSpec graph
       ↓
@@ -1331,7 +1331,7 @@ from `@vegardx/pi-workflow/runtime`; see
 
 A dynamic workflow is the same `defineWorkflow` source a static definition
 would hold, proposed as text instead of discovered from a file, and executed
-in a worker-thread VM only after a human approved it:
+in a sandboxed process only after a human approved it:
 
 ```text
 model or embedder            human                             runtime
@@ -1366,8 +1366,10 @@ are asynchronous replies, and restart, park at a checkpoint, and invalidation
 recovery all re-execute the source from entry in a new VM. The VM patches
 `Date`, `Math.random`, and `console`, disables `eval`/`new Function`/wasm,
 seals its global, and exposes no `process`, `require`, `fetch`, timers, or
-`import()`; these are determinism aids, and the worker-thread VM is a
-determinism and API boundary, not an OS security boundary. A VM failure ends
+`import()`; these are determinism aids. The security boundary is
+the operating-system sandbox around the process (`sandbox-exec` on macOS,
+`bwrap` on Linux, which must be installed); without one, dynamic workflows are
+refused. A VM failure ends
 the run `failed` with an exact reason (for example
 "Dynamic workflow VM exceeded its memory limit."); a source that throws
 appends "Dynamic workflow source execution failed: <name>: <message>". A

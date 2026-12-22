@@ -1,5 +1,4 @@
 import vm from "node:vm";
-import type { MessagePort } from "node:worker_threads";
 import type { Static, TSchema } from "typebox";
 import * as typebox from "typebox";
 import { Value } from "typebox/value";
@@ -51,6 +50,7 @@ import {
 	DynamicHostMessageSchema,
 	type DynamicStartMessage,
 	type DynamicSyncMethod,
+	type DynamicSyncTransport,
 	type DynamicTaskHandleRef,
 	DynamicTaskHandleRefSchema,
 	type DynamicVmError,
@@ -347,14 +347,7 @@ export function dynamicManifestOf(
  * Context and bridge (7.6).
  */
 
-export interface DynamicShimTransport {
-	/** Main channel to the host (`parentPort.postMessage`). */
-	post(message: DynamicVmMessage): void;
-	readonly syncBuffer: SharedArrayBuffer;
-	readonly syncPort: MessagePort;
-	/** Tests only; defaults to `DYNAMIC_VM_SYNC_WAIT_MS`. */
-	readonly syncWaitMs?: number;
-}
+export type DynamicShimTransport = DynamicSyncTransport;
 
 export interface DynamicVmSession {
 	/** Exactly `WorkflowContext`; frozen. */
@@ -443,14 +436,11 @@ export function createVmWorkflowContext(
 
 	function syncCall(method: DynamicSyncMethod, args: unknown[]): unknown {
 		nextId += 1;
-		const reply = requestDynamicCallSync({
-			syncBuffer: transport.syncBuffer,
-			syncPort: transport.syncPort,
-			post,
-			message: { type: "call", id: nextId, method, args },
-			...(transport.syncWaitMs === undefined
-				? {}
-				: { waitMs: transport.syncWaitMs }),
+		const reply = requestDynamicCallSync(transport, {
+			type: "call",
+			id: nextId,
+			method,
+			args,
 		});
 		if (reply.aborted) abortFrom(MSG_STOP_REQUESTED);
 		if (reply.ok) return reply.value;

@@ -196,12 +196,12 @@ module import, extension, scheduler, store, credential, or `SubagentService`
 object: the context has no `process`, `require`, `fetch`, timers,
 `structuredClone`, or `TextEncoder`, `import()` and `eval`/`new Function`
 throw, the imports are limited to `@vegardx/pi-workflow`, `typebox`, and the
-published support helpers, and the worker runs with an empty environment,
+published support helpers, and the process runs with an empty environment,
 heap limits, and watchdogs. `Date`, `Math.random`, and `console` are patched
 so a re-executed drive replays deterministically. These are determinism aids
-and API bounds; the worker-thread VM is a determinism and API boundary, not
-an OS security boundary, and dynamic code is never trusted merely because it
-runs in a VM. What it may do is bounded by what the human approved and by the
+and API bounds, and source can escape them. The security boundary is the
+operating-system sandbox around the process, which denies files, network, other
+programs, and signals; dynamic code is not trusted merely because it runs there. What it may do is bounded by what the human approved and by the
 runtime policy, agent definitions, and project trust that bound every static
 workflow as well.
 
