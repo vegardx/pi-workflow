@@ -21,6 +21,13 @@ surfaces described in
   refused without it. The host API digest rotates, so earlier approvals no
   longer apply. `DYNAMIC_VM_SYNC_WAIT_MS` is gone.
 
+### Fixed
+
+- Stopping a dynamic workflow while its Linux sandbox was still starting could
+  wait forever.
+- A run is no longer refused as "lease unavailable" when nothing listens on its
+  port: an outgoing connection uses it, or it was released a moment ago.
+
 ## 8.0.0
 
 Major release: models are routed, not named. Every builtin role that does not

@@ -72,6 +72,8 @@ const LEASE_PORT_STRIDE = 7_919;
 const LEASE_PORT_CANDIDATES = 64;
 const LEASE_BANNER_PREFIX = "pi-workflow-lease/1 ";
 const LEASE_PROBE_TIMEOUT_MS = 2_000;
+/** A port can be released between the failed bind and the probe. */
+const LEASE_BIND_ATTEMPTS = 3;
 
 /**
  * Names this lease on the wire. The listener proves which run holds a port,
@@ -111,27 +113,27 @@ type LeasePortOccupant =
 	| { readonly kind: "unidentified" };
 
 /**
- * Reads the banner of whatever holds a port. `refused` means nothing accepted
- * the connection; `unidentified` means an occupant answered without proving
- * which run it serves. Acquisition fails closed on both rather than binding a
- * second listener for the same run.
+ * Reads the banner of whatever holds a port. `refused` means nothing listens
+ * there, so no live owner does either: the port was just released, or an
+ * outgoing connection of some program uses it. `unidentified` means something
+ * may be listening without proving which run it serves, and acquisition fails
+ * closed on it rather than binding a second listener for the same run.
  */
 async function probeIdentity(port: number): Promise<LeasePortOccupant> {
 	return new Promise<LeasePortOccupant>((resolve) => {
 		const socket = net.connect({ host: "127.0.0.1", port });
 		let banner = "";
-		let connected = false;
 		const finish = (value: LeasePortOccupant) => {
 			socket.destroy();
 			resolve(value);
 		};
-		const unidentified = () =>
-			finish(connected ? { kind: "unidentified" } : { kind: "refused" });
-		socket.once("connect", () => {
-			connected = true;
-		});
+		const unidentified = () => finish({ kind: "unidentified" });
 		socket.setTimeout(LEASE_PROBE_TIMEOUT_MS, unidentified);
-		socket.once("error", unidentified);
+		socket.once("error", (error: NodeJS.ErrnoException) =>
+			error.code === "ECONNREFUSED"
+				? finish({ kind: "refused" })
+				: unidentified(),
+		);
 		socket.on("data", (chunk) => {
 			banner += chunk.toString("utf8");
 			const end = banner.indexOf("\n");
@@ -418,18 +420,21 @@ export async function acquireWorkflowRunLease(options: {
 			: [existing.port, ...candidates.filter((c) => c !== existing.port)];
 	let server: net.Server | undefined;
 	let port = 0;
-	for (const candidate of ordered) {
-		server = await bind(candidate, identity);
-		if (server) {
-			port = candidate;
+	walk: for (const candidate of ordered) {
+		for (let attempt = 0; attempt < LEASE_BIND_ATTEMPTS; attempt += 1) {
+			server = await bind(candidate, identity);
+			if (server) {
+				port = candidate;
+				break walk;
+			}
+			const occupant = await probeIdentity(candidate);
+			if (occupant.kind === "refused") continue;
+			// Held by this very run, or by something that cannot identify itself:
+			// either way this process must not become a second writer.
+			if (occupant.kind !== "identity" || occupant.identity === identity) {
+				throw new WorkflowRunLeaseUnavailableError(options.runId);
+			}
 			break;
-		}
-		const occupant = await probeIdentity(candidate);
-		// Held by this very run, or by something that cannot identify itself
-		// (including a port that was busy a moment ago and now refuses): either
-		// way this process must not become a second writer.
-		if (occupant.kind !== "identity" || occupant.identity === identity) {
-			throw new WorkflowRunLeaseUnavailableError(options.runId);
 		}
 	}
 	if (!server) throw new WorkflowRunLeaseUnavailableError(options.runId);
