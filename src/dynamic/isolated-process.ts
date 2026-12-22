@@ -119,7 +119,6 @@ function bubblewrapArguments(
 	return [
 		"--unshare-all",
 		"--die-with-parent",
-		"--new-session",
 		"--cap-drop",
 		"ALL",
 		...system.flatMap((value) => ["--ro-bind-try", value, value]),
@@ -238,7 +237,22 @@ function classifyExit(
 /** Kills children that outlive a normal exit of the host. */
 const live = new Set<ChildProcess>();
 function killLive(): void {
-	for (const child of live) child.kill("SIGKILL");
+	for (const child of live) killGroup(child);
+}
+
+/**
+ * Bubblewrap forks before the inner processes ask to die with the outer one.
+ * Killed in between, it leaves one behind that holds the pipes open. `detached`
+ * gives them all one session without a terminal, which is also why bubblewrap
+ * is not asked for a new session: that would take the inner ones out of reach.
+ */
+function killGroup(child: ChildProcess): void {
+	if (child.pid === undefined) return;
+	try {
+		process.kill(-child.pid, "SIGKILL");
+	} catch {
+		child.kill("SIGKILL");
+	}
 }
 
 export function spawnIsolatedProcess(options: {
@@ -271,6 +285,7 @@ export function spawnIsolatedProcess(options: {
 		cwd: "/",
 		env: {},
 		stdio: ["pipe", "pipe", "pipe", "pipe"],
+		detached: true,
 	});
 	if (live.size === 0) process.once("exit", killLive);
 	live.add(child);
@@ -314,7 +329,7 @@ export function spawnIsolatedProcess(options: {
 		post: (message) => send(asynchronous, message),
 		answer: (message) => send(replies, message),
 		terminate() {
-			child.kill("SIGKILL");
+			if (live.has(child)) killGroup(child);
 			return closed;
 		},
 	};

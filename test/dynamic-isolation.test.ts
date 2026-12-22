@@ -4,7 +4,11 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { extractDynamicWorkflowManifest } from "../src/dynamic/vm-host.js";
+import { spawnIsolatedProcess } from "../src/dynamic/isolated-process.js";
+import {
+	extractDynamicWorkflowManifest,
+	resolveDynamicWorkerEntry,
+} from "../src/dynamic/vm-host.js";
 
 /*
  * Source that has already escaped `node:vm`. Extraction runs before anyone
@@ -110,5 +114,24 @@ describe("dynamic source that escaped the VM", () => {
 	it("left no trace", async () => {
 		expect(await readdir(root)).toEqual(["secret.txt"]);
 		expect(connections).toEqual([]);
+	});
+});
+
+describe("terminating the sandbox", () => {
+	it("leaves nothing behind however early it happens", async () => {
+		for (let delay = 0; delay <= 30; delay += 1) {
+			const child = spawnIsolatedProcess({
+				entry: resolveDynamicWorkerEntry(),
+				limits: {
+					maxOldGenerationSizeMb: 128,
+					maxYoungGenerationSizeMb: 24,
+					stackSizeMb: 1,
+				},
+				onEvent: () => undefined,
+			});
+			await new Promise((resolve) => setTimeout(resolve, delay));
+			// Resolves only once every process holding the pipes is gone.
+			await child.terminate();
+		}
 	});
 });
