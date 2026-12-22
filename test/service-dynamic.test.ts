@@ -1208,6 +1208,54 @@ describe("decideSource", () => {
 });
 
 describe("running dynamic workflows", () => {
+	it("offers the shipped agents to a workflow written for one task", async () => {
+		const fx = await fixture("shipped-agents");
+		const shipped = path.join(path.dirname(fx.cwd), "shipped");
+		await mkdir(path.join(shipped, "agents"), { recursive: true });
+		const subagents = client();
+		const service = await serviceFor(fx, {
+			registeredRoots: [{ path: shipped, scope: "builtin", source: "package" }],
+			subagents: {
+				bind: async (runId: string) => ({
+					workflowRunId: runId,
+					ownerId: `pi-workflow:${runId}`,
+					client: subagents,
+					maxSlots: 16,
+				}),
+			},
+		});
+		try {
+			const { ref } = await propose(
+				service,
+				dynamicSource(`		const fix = ctx.agent("fix", {
+			agent: "implementer",
+			model: { provider: "test", id: "model", thinking: "low" },
+			task: { goal: "Fix", context: [], instructions: ["Fix it."] },
+			contextMode: "fresh",
+			tools: ["read"],
+			preloadSkills: [],
+			contextScopes: [],
+			workspace: { mode: "read-only", cwd: ctx.cwd },
+			outputSchema: ${JSON.stringify({ type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false })},
+			limits: { cumulativeRuntimeMs: 60000, attemptTimeoutMs: 60000, totalTokens: 1000, cost: 1, outputBytes: 1024, workspaceWriteBytes: 0, retries: 0, resumes: 0 },
+		});
+		return ctx.result(fix) as never;`),
+			);
+			await service.decideSource(ref, {
+				decision: "approved",
+				approver: APPROVER,
+			});
+			const { runId } = await service.run(ref, { value: "x" });
+			await bounded(service.wait(runId), "wait").catch(() => undefined);
+			expect(vi.mocked(subagents.preflight).mock.calls[0]?.[0]).toMatchObject({
+				agent: "implementer",
+				agentRoots: [await realpath(path.join(shipped, "agents"))],
+			});
+		} finally {
+			await bounded(service.shutdown(), "shutdown");
+		}
+	});
+
 	it("refuses to run or validate an unapproved proposal", async () => {
 		const fx = await fixture("unapproved");
 		const service = await serviceFor(fx);
