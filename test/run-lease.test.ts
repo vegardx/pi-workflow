@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkflowRunJournal } from "../src/persistence/journal.js";
 import {
 	acquireWorkflowRunLease,
@@ -328,6 +328,37 @@ describe("workflow run lease port collisions", () => {
 			}
 		} finally {
 			await stranger.close();
+		}
+	});
+
+	it("takes a port that is released between its bind and its probe", async () => {
+		const storeRoot = root("released");
+		const runId = "workflow_released";
+		const probe = await acquireWorkflowRunLease({
+			storeRoot,
+			runId,
+			ownerId: "probe",
+		});
+		await probe.release();
+		const leaving = await decoy(probe.record.port);
+		const connect = net.connect;
+		const spy = vi.spyOn(net, "connect").mockImplementationOnce(((
+			options: net.NetConnectOpts,
+		) => {
+			void leaving.close();
+			return connect(options);
+		}) as typeof net.connect);
+		try {
+			const lease = await acquireWorkflowRunLease({
+				storeRoot,
+				runId,
+				ownerId: "owner",
+			});
+			expect(spy).toHaveBeenCalledOnce();
+			expect(lease.record.port).toBe(probe.record.port);
+			await lease.release();
+		} finally {
+			spy.mockRestore();
 		}
 	});
 
