@@ -81,9 +81,10 @@ describe("widget controller lifecycle across overlapping session starts", () => 
 		await Promise.all([first, second]);
 
 		// Only the reload installed a controller: one widget subscription and
-		// one parked-run observer subscription, one refresh each.
+		// one parked-run observer subscription. Each lists runs once, and the
+		// observer once more for the paused runs it offers to resume.
 		expect(service.subscribe).toHaveBeenCalledTimes(2);
-		expect(service.listRuns).toHaveBeenCalledTimes(2);
+		expect(service.listRuns).toHaveBeenCalledTimes(3);
 		expect(unsubscribe).not.toHaveBeenCalled();
 		expect(setWidget).toHaveBeenCalledWith("pi-workflow", undefined, {
 			placement: "belowEditor",

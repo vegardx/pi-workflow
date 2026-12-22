@@ -37,6 +37,11 @@ import type {
 	WorkflowSubagentBinding,
 	WorkflowSubagentProvider,
 } from "../src/subagent-provider.js";
+import { createParkedRunObserver } from "../src/ui/parked-observer.js";
+import {
+	createPausedRunOffer,
+	PAUSED_RUN_RESUME,
+} from "../src/ui/paused-runs.js";
 
 function deferred<T>() {
 	let resolve!: (value: T) => void;
@@ -1116,6 +1121,71 @@ describe("retry and resume attempts", () => {
 			});
 		} finally {
 			await bounded(service.shutdown(), "shutdown");
+		}
+	});
+
+	it("continues in a later session after quitting during a run", async () => {
+		const fixture = await attemptWorkflowFixture();
+		const first = attemptProvider([{ status: "completed" }]);
+		let endChild: (error: Error) => void = () => {};
+		vi.mocked(first.ownerClient.wait).mockImplementation(
+			() =>
+				new Promise((_resolve, reject) => {
+					endChild = reject;
+				}),
+		);
+		const quitting = await createWorkflowService({
+			...fixture,
+			projectTrusted: () => true,
+			subagents: first.provider,
+		});
+		const { runId } = await quitting.run("attempts", {});
+		await vi.waitFor(() => expect(first.ownerClient.wait).toHaveBeenCalled());
+		const waiting = quitting.wait(runId);
+		const waited = expect(waiting).rejects.toThrow("can be resumed");
+		await bounded(quitting.shutdown(), "shutdown");
+		await waited;
+		const paused = await eventTypes(fixture.storeRoot, runId);
+		// The agent ends only once pi-subagent shuts down too, by when this
+		// session may no longer write.
+		endChild(new Error("seat shutdown"));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(await eventTypes(fixture.storeRoot, runId)).toEqual(paused);
+		expect((await stateOf(fixture.storeRoot, runId)).status).toBe("waiting");
+
+		const second = attemptProvider([
+			{ status: "interrupted", failure: childFailure("resume") },
+			{ status: "completed" },
+		]);
+		const reopened = await createWorkflowService({
+			...fixture,
+			projectTrusted: () => true,
+			subagents: second.provider,
+		});
+		try {
+			const select = vi.fn(async () => PAUSED_RUN_RESUME);
+			const observer = createParkedRunObserver({
+				service: reopened,
+				getContext: () => ({ hasUI: true, ui: { select } }) as never,
+				offer: createPausedRunOffer(reopened),
+			});
+			observer.start();
+			await observer.settled();
+			observer.stop();
+			expect(select).toHaveBeenCalledOnce();
+			await vi.waitFor(() =>
+				expect(second.ownerClient.resume).toHaveBeenCalled(),
+			);
+			await expect(
+				bounded(reopened.wait(runId), "wait"),
+			).resolves.toMatchObject({
+				status: "completed",
+				output: { answer: "from child" },
+			});
+			expect(second.ownerClient.launch).not.toHaveBeenCalled();
+			expect(second.ownerClient.resume).toHaveBeenCalledOnce();
+		} finally {
+			await bounded(reopened.shutdown(), "shutdown");
 		}
 	});
 

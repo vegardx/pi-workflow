@@ -795,14 +795,14 @@ How a checkpoint runs, for authors:
   never resumes it on its own. Recover a lost lease with `workflow_reconcile`;
   recover an interrupted task with `workflow_resume { runId, reason, taskId? }`,
   which re-attempts it on its existing child run when the failure is
-  classified `resume` (`taskId` is required when several tasks are
-  resumable), or with `workflow_retry { runId, taskId, reason }`, which
+  classified `resume` (without `taskId`, every resumable task
+  continues), or with `workflow_retry { runId, taskId, reason }`, which
   re-executes it and its dependents as a new generation with a fresh child
   run. `workflow_invalidate` does the same for any settled task.
-- `cancelled` is the result of `workflow_stop`, session shutdown, or the
-  deadline. Trusted source awaiting `ctx.signal` should unwind when it aborts.
-  A checkpoint open at that moment ends `cancelled` too; session shutdown
-  alone leaves a parked run `waiting` and resumable by a later `workflow_wait`.
+- `cancelled` is the result of `workflow_stop` or the deadline. Trusted source
+  awaiting `ctx.signal` should unwind when it aborts. A checkpoint open at that
+  moment ends `cancelled` too. Session shutdown cancels nothing: the run is
+  paused, and the user is offered to resume it in the next session.
 - `waiting` with `parked: true` on `workflow_wait` means a checkpoint awaits
   a human; the run is not stuck and must not be polled (see
   [Checkpoints](#checkpoints)).

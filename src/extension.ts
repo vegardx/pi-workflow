@@ -75,6 +75,7 @@ import {
 	type ParkedObserverContext,
 	type ParkedRunObserver,
 } from "./ui/parked-observer.js";
+import { createPausedRunOffer } from "./ui/paused-runs.js";
 import {
 	createWidgetController,
 	type WidgetController,
@@ -312,15 +313,16 @@ export default function workflowExtension(pi: ExtensionAPI): void {
 			// A start that overlapped this one's first refresh already stopped
 			// the controller through `widget`; nothing else to release.
 			if (generation !== widgetGeneration) return;
-			// Asking the session user to decide a parked checkpoint is a
-			// session act: the observer only ever sees this generation's
-			// context, and a superseded one stops it.
+			// Asking the session user to continue a paused run or decide a
+			// parked checkpoint is a session act: the observer only ever sees
+			// this generation's context, and a superseded one stops it.
 			const parked = createParkedRunObserver({
 				service: runtime,
 				getContext: () =>
 					generation === widgetGeneration
 						? (ctx as ParkedObserverContext)
 						: undefined,
+				offer: createPausedRunOffer(runtime),
 				onDecided: () => widget?.refresh(),
 			});
 			observer = parked;

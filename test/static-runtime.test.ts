@@ -305,6 +305,7 @@ function nestedSchedulerFor(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -348,6 +349,7 @@ function mixedSchedulerFor(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -622,6 +624,7 @@ function schedulerFor(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -915,6 +918,7 @@ describe("static workflow runtime nested workflows", () => {
 				async decide() {
 					throw new Error("fake scheduler records no decisions");
 				},
+				abandon() {},
 				async stop() {
 					return { state: "terminal", runStatus: "cancelled" } as const;
 				},
@@ -1175,6 +1179,7 @@ describe("static workflow runtime", () => {
 			async decide() {
 				throw new Error("no decisions");
 			},
+			abandon() {},
 			async stop() {
 				return { state: "terminal", runStatus: "cancelled" } as const;
 			},
@@ -1669,6 +1674,7 @@ describe("static workflow runtime", () => {
 			async decide() {
 				throw new Error("fake scheduler records no decisions");
 			},
+			abandon() {},
 			async stop() {
 				return { state: "terminal" as const, runStatus: "cancelled" as const };
 			},
@@ -2315,6 +2321,7 @@ function worktreeSchedulerFor(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -2860,6 +2867,7 @@ function blockingScheduler(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -3032,6 +3040,7 @@ function checkpointSchedulerFor(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
@@ -3512,6 +3521,7 @@ describe("static workflow runtime checkpoints", () => {
 			async decide() {
 				throw new Error("fake scheduler records no decisions");
 			},
+			abandon() {},
 			async stop() {
 				return { state: "terminal", runStatus: "cancelled" } as const;
 			},

@@ -625,8 +625,10 @@ Revision 19 must prove:
   parent task to a terminal outcome;
 - every terminal child status maps to the documented parent task outcome and
   a required task propagates to the parent run;
-- session shutdown stops owned runs in ascending depth order so children are
-  cancelled through their parents;
+- session shutdown writes nothing to an owned run or its children, parents let
+  go before children, and a later session can continue them;
+- a TUI session offers each unfinished root run once and drives none before
+  the user chooses to resume it;
 - a run without a configured nested run provider blocks workflow tasks with a
   fixed message and fails when the task is required.
 

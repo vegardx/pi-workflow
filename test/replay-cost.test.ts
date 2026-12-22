@@ -441,6 +441,7 @@ function graphScheduler(
 		async decide() {
 			throw new Error("replay-cost scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},

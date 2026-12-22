@@ -365,6 +365,8 @@ export type WorkflowServiceHandoffExport = {
 };
 
 const NO_HANDOFF_ARTIFACT_MESSAGE = "Workflow task has no handoff artifact.";
+const MSG_RUN_PAUSED_BY_SHUTDOWN =
+	"The Pi session ended; the workflow run is paused and can be resumed.";
 
 /**
  * The one refusal a lease-free inspection raises for a decision record that
@@ -752,6 +754,10 @@ type OwnedRun = {
 	drive: Promise<void>;
 	/** Starts a new drive when the run is settled; otherwise the live drive. */
 	restart(): Promise<void>;
+	/** Settles the drive without an outcome; the lease is already released. */
+	abandon(): void;
+	/** The session ended under this drive; `failure` says so. */
+	paused: boolean;
 	settled: boolean;
 	view?: WorkflowServiceRunView;
 	failure?: Error;
@@ -1597,6 +1603,8 @@ export async function createWorkflowService(
 			finalizer,
 			drive: Promise.resolve(),
 			restart: async () => undefined,
+			abandon: () => undefined,
+			paused: false,
 			settled: false,
 			nextChange: () =>
 				new Promise<void>((resolve) => {
@@ -1683,6 +1691,14 @@ export async function createWorkflowService(
 				};
 				check();
 			});
+			const abandoned = new Promise<void>((resolve) => {
+				ownedRun.abandon = () => {
+					scheduler.abandon();
+					resolve();
+				};
+			}).then(() => {
+				throw new Error(MSG_RUN_PAUSED_BY_SHUTDOWN);
+			});
 			const execution = Promise.resolve()
 				.then(() => runtime.drive())
 				.then((result) => {
@@ -1692,10 +1708,13 @@ export async function createWorkflowService(
 					if (isStaticWorkflowParked(result)) ownedRun.parked = result;
 				});
 			void execution.catch(() => undefined);
-			ownedRun.drive = Promise.race([execution, deadline])
+			ownedRun.drive = Promise.race([execution, deadline, abandoned])
 				.catch((error: unknown) => {
-					ownedRun.failure =
-						error instanceof Error
+					// Shutdown fences the journal, and whichever write meets the
+					// fence first rejects; the pause is the reason either way.
+					ownedRun.failure = ownedRun.paused
+						? new WorkflowServiceError("conflict", MSG_RUN_PAUSED_BY_SHUTDOWN)
+						: error instanceof Error
 							? error
 							: new Error("unknown workflow failure");
 				})
@@ -2768,6 +2787,7 @@ export async function createWorkflowService(
 				}
 				if (run.settled) break;
 			}
+			if (run.paused) throw run.failure;
 			const view = await statusCurrent(runIdValue);
 			if (run.failure && !isTerminalWorkflowRunStatus(view.status)) {
 				throw new WorkflowServiceError(
@@ -3025,27 +3045,22 @@ export async function createWorkflowService(
 				await run.drive;
 				const state = await run.journal.readState();
 				if (state.status !== "interrupted") throw refuseStatus();
-				let taskId: WorkflowTaskId;
+				let taskIds: readonly WorkflowTaskId[];
 				if (options.taskId === undefined) {
-					const candidates = resumableTasks(state);
-					if (candidates.length === 0) {
+					// A session that ended interrupted every agent it was running,
+					// and continuing only one would fail the run on the others.
+					taskIds = resumableTasks(state);
+					if (taskIds.length === 0) {
 						throw new WorkflowServiceError(
 							"validation",
 							"Workflow run has no resumable task.",
 						);
 					}
-					if (candidates.length > 1) {
-						throw new WorkflowServiceError(
-							"validation",
-							"Workflow run has multiple resumable tasks; specify taskId.",
-						);
-					}
-					taskId = candidates[0] as WorkflowTaskId;
 				} else {
-					taskId = options.taskId;
+					taskIds = [options.taskId];
 					let refusal: string | undefined;
 					try {
-						refusal = resumeRefusal(state, taskId);
+						refusal = resumeRefusal(state, options.taskId);
 					} catch (error) {
 						throw reducerRejection(error);
 					}
@@ -3053,43 +3068,48 @@ export async function createWorkflowService(
 						throw new WorkflowServiceError("validation", refusal);
 					}
 				}
-				const task = state.tasks[taskId];
-				const execution = task?.currentExecutionId
-					? state.executions[task.currentExecutionId]
-					: undefined;
-				const failure = execution?.settlement?.evidence.failure;
-				const previousAttemptId = execution
-					? currentSubagentAttemptId(execution)
-					: undefined;
-				const subagentRunId = execution?.launchReceipt?.subagentRunId;
-				if (
-					!execution ||
-					!failure ||
-					previousAttemptId === undefined ||
-					subagentRunId === undefined
-				) {
-					throw new WorkflowServiceError(
-						"validation",
-						"Workflow resume requires an interrupted task with a resumable failure.",
-					);
-				}
-				// The intent is durable before the run reopens: a crash here leaves
-				// an open operator intent, and the next drive performs the same
-				// `interrupted -> running` transition before attempting it.
-				await appendOperatorEvent(run.journal, {
-					type: "task-execution-attempt-intended",
-					data: {
+				const intents = taskIds.map((taskId) => {
+					const task = state.tasks[taskId];
+					const execution = task?.currentExecutionId
+						? state.executions[task.currentExecutionId]
+						: undefined;
+					const failure = execution?.settlement?.evidence.failure;
+					const previousAttemptId = execution
+						? currentSubagentAttemptId(execution)
+						: undefined;
+					const subagentRunId = execution?.launchReceipt?.subagentRunId;
+					if (
+						!execution ||
+						!failure ||
+						previousAttemptId === undefined ||
+						subagentRunId === undefined
+					) {
+						throw new WorkflowServiceError(
+							"validation",
+							"Workflow resume requires an interrupted task with a resumable failure.",
+						);
+					}
+					return {
 						executionId: execution.execution.id,
 						subagentRunId,
-						kind: "resume",
+						kind: "resume" as const,
 						ordinal: 2 + (execution.attempts?.length ?? 0),
 						previousAttemptId,
 						failureCode: failure.code,
-						failureRetry: "resume",
-						origin: "operator",
+						failureRetry: "resume" as const,
+						origin: "operator" as const,
 						reason,
-					},
+					};
 				});
+				// The intents are durable before the run reopens: a crash here leaves
+				// open operator intents, and the next drive performs the same
+				// `interrupted -> running` transition before attempting them.
+				for (const data of intents) {
+					await appendOperatorEvent(run.journal, {
+						type: "task-execution-attempt-intended",
+						data,
+					});
+				}
 				await appendOperatorEvent(run.journal, {
 					type: "run-status-changed",
 					data: {
@@ -3299,21 +3319,23 @@ export async function createWorkflowService(
 					if (run.watchdog) clearTimeout(run.watchdog);
 					delete run.watchdog;
 				}
+				// Losing the lease fences the journal, so whatever unwinds below
+				// cannot record an outcome: quitting leaves a run exactly as a
+				// crash would, and one recovery path serves both. Parents let go
+				// first, so none sees a child it still drives disappear.
 				for (const depth of depths) {
 					await Promise.all(
 						runs
 							.filter((run) => run.record.depth === depth)
 							.map(async (run) => {
-								if (!run.settled) {
-									await run.scheduler
-										.stop("Pi workflow session is shutting down.")
-										.catch(() => undefined);
-									await run.drive;
-								}
+								if (!run.settled) run.paused = true;
+								await run.lease.release();
+								if (run.settled) return;
+								run.abandon();
+								await run.drive;
 							}),
 					);
 				}
-				await Promise.all(runs.map((run) => run.lease.release()));
 				listeners.clear();
 			});
 		},

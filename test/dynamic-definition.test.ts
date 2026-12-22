@@ -276,6 +276,7 @@ function parkingScheduler(
 		async decide() {
 			throw new Error("fake scheduler records no decisions");
 		},
+		abandon() {},
 		async stop() {
 			return { state: "terminal", runStatus: "cancelled" } as const;
 		},
